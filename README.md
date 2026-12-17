@@ -2,267 +2,249 @@
 
 **Spend less time preparing logs. Spend more time investigating.**
 
-A focused log exploration tool for digital forensic and incident response workflows. DFIR Log Explorer helps analysts turn collected log files into structured, searchable events, with the original log content and parsing diagnostics available alongside the results.
+DFIR Log Explorer is a local-first desktop workspace for digital forensics and incident response. Parse collected logs, filter events across sources and explore a timeline. Open any result to compare extracted fields with the original record.
 
-**Project status:** Delivery 4 (v0.5.0) is integrated through PR #27. Delivery 5 adds measured volume work, gzip ingestion, durable checkpoints and filtered CSV/JSON Lines exports on `codex/16-20-delivery-5`, pending verification and human review. These are early test builds, not a production release.
+**Early test build · v0.6.0** — [Delivery 5](#project-status-and-roadmap) adds resumable imports, gzip support and filtered exports. There is no stable release.
 
-## Overview
+![Dark desktop workspace with Apache and Nginx events, parsing results and the original POST /login request beside its extracted fields](docs/images/investigation-workspace.png)
 
-Investigations often start with raw logs collected from compromised or potentially compromised systems. Before an analyst can follow an IP address, examine a request or compare timestamps, those files need to become understandable datasets.
+_Synthetic investigation on Linux, v0.5.0. Three `POST /login` requests returned HTTP 401 across two files. The inspector shows the first Apache login request._
 
-DFIR Log Explorer brings preconfigured parsing, filtering, event inspection and visualization into a local desktop workspace for Windows and Linux. Its purpose is to reduce repetitive preparation work so analysts can spend more time examining what happened. It uses Rust and an embedded DuckDB engine behind a Tauri 2 interface built with React and TypeScript.
-
-The application focuses on examining collected files. It fits alongside scripts, centralized log platforms and specialized forensic tools; its scope is interactive log exploration rather than continuous ingestion, monitoring or security alerting.
-
-## The problem
-
-Preparing logs can involve reviewing raw text, combining `grep`, `awk` or `jq` commands, writing Python scripts, building parsing expressions, converting results to CSV and moving them into spreadsheets or visualization tools. Different formats and timestamp conventions add work, and transformations can make parsing failures or the original event harder to inspect.
-
-These approaches remain useful for their own workflows. DFIR Log Explorer offers a consistent interface for the supported formats, bringing field extraction and exploratory analysis together without requiring a separately managed log platform.
-
-## The solution
-
-**Import → Parse → Explore → Investigate**
-
-1. **Import:** Select a collected log file through the desktop file picker. The source is opened read-only, with progress and cancellation available.
-2. **Parse:** Use a preconfigured reader or automatic recognition. Review extraction results, parsing status and warnings.
-3. **Explore:** Search raw content and fields, combine filters, sort results and inspect event distributions.
-4. **Investigate:** Follow relevant events while checking their raw content, source positions and diagnostics. The analyst remains responsible for interpreting the evidence.
+[Get started](#getting-started) · [Supported formats](#supported-log-formats) · [Evidence handling](#forensic-integrity-by-design) · [Architecture](#software-architecture) · [Validation](#testing-and-validation) · [Documentation](#documentation)
 
 ## Why DFIR Log Explorer?
 
-- **Less repetitive preparation:** Built-in readers extract supported fields without requiring a new script or parsing expression for each supported dataset. Reducing time to investigation is a product objective, not a measured claim of superiority.
-- **Integrated exploration:** Read imported events, search and inspect raw content in one workspace. In Delivery 1, optional filters and statistics stay out of the default reading view.
-- **Visible parsing quality:** Separate successful interpretation, partial extraction and unrecognized records. Malformed lines can still be examined instead of disappearing from the results.
-- **Original content within reach:** Inspect raw text, source line numbers and byte offsets alongside extracted fields. Source hashes support comparison with the imported file.
-- **Local setup:** Log analysis uses an embedded database and packaged UI assets. It does not require an Elasticsearch, Kibana, Splunk or other externally managed log backend.
+**Import → Parse → Explore → Investigate**
 
-The tool is intended to complement existing workflows, including Graylog, Timesketch, Timeline Explorer and specialized forensic parsers. No comparative benchmark establishes that it is faster or more capable than those tools. See the [performance notes](docs/performance.md) and [validation record](docs/validation.md) for measured workloads and their limits.
+Following a client across servers can mean switching between shell commands, parsing scripts and spreadsheets. One invalid date can leave a request out of the timeline. In DFIR Log Explorer, filter for undated events and inspect the warning alongside the original line.
 
-## Features
+The workspace complements specialist parsers and centralized log platforms without requiring a separate analytics service. The analyst decides which events are related and what they mean.
 
-### Foundation delivered in Delivery 0
+### What you can do
 
-- Import one uncompressed text source into a temporary analysis session, with automatic Apache recognition or explicit Apache/plain-text selection.
-- Search raw logs and extracted fields using case-insensitive literal substrings. Combine parsing status, warnings, exact-field and explicit UTC time filters.
-- Sort across the complete filtered dataset and browse virtualized pages of at most 500 events. Configure visible columns.
-- Inspect complete extracted HTTP fields, raw events, source line numbers, byte offsets and parsing diagnostics.
-- Review parsing counts, HTTP response statistics and a compact interactive timeline for all matching events, rather than just the visible page.
-- Track import progress and cancel an import. Cancellation or failure rolls back the import and preserves the previous dataset.
-- Inspect the source's SHA-256 fingerprint; use Light, Dark or System themes, persistent display preferences, compact navigation and keyboard shortcuts.
+- **Bring sources together.** Select a built-in reader or a saved profile, monitor progress and cancel if needed. Each successful import adds a distinct source, even for a repeated file.
+- **Narrow the results.** Search raw text and fields by case-insensitive literal substring. Combine source, reader, exact field, scalar attribute, parsing, warning and UTC filters. Sort across all matches.
+- **Follow a lead.** Drill into top client IPs, paths, sources or readers. Zoom into a timeline interval, step back or open its events. Inspect fields, raw text and diagnostics side by side with the table.
+- **Resume an investigation.** Save a local `.dfir` case with its sources, named searches and parsing profiles. Reopen it without the original files. Saved searches restore filters and sorting, so new imports can change the results.
 
-### Delivered in Delivery 1
+### Investigation examples
 
-- Start with a compact log table immediately after import: line, timestamp, parsing status and raw content. Open additional filters and Statistics when needed; save/open/new actions are grouped in the Case menu.
-- Save temporary analysis as a local `.dfir` case and reopen it without access to the original source files. Further imports into a saved case are retained automatically.
-- Append multiple sources to a case, with stable source identities, source summaries and the correct provenance in the event inspector. Duplicate imports remain distinct sources.
-- Select explicit Nginx access and JSON Lines readers, retaining original JSON fields and independent validation diagnostics.
-- Combine source, identified-reader, timestamp-presence and exact JSON scalar filters with the existing filters. Compare timestamps across sources using UTC instants while retaining source offsets.
-
-The [Delivery 1 acceptance guide][mvp1-acceptance], [reader/date rules][mvp1-formats] and [validation record][mvp1-validation] describe that implementation and its checks. A custom parser editor is not currently available; the application uses preconfigured readers.
-
-### Delivered in Delivery 2
-
-- Explicit Syslog RFC 5424/BSD, Netfilter/iptables LOG, HAProxy HTTP and native ModSecurity 2.x audit readers, with format-specific diagnostics and IPv4/IPv6 extraction.
-- Bounded multiline ModSecurity transactions with complete raw content, source-line ranges, source hashing and atomic rollback on cancellation or oversized records.
-- Inspect and copy reader attributes, and combine exact scalar attribute filters with source, reader, parsing and UTC filters across saved cases.
-- Keep ambiguous BSD/HAProxy dates visible with diagnostics, without guessing years or timezones.
-
-See the [Delivery 2 format contract](docs/mvp-2-formats.md), [acceptance guide](docs/mvp-2-acceptance.md) and [validation record](docs/mvp-2-validation.md). These are selected layouts, not universal firewall/WAF support. Auto recognition retains its Delivery 1 behavior; select security readers explicitly.
-
-### Implemented in Delivery 3
-
-- Zoom into timeline intervals in Statistics, step back through previous ranges and reset time bounds while retaining other filters.
-- Inspect query-scoped top client IPs, paths, sources and readers across all result pages, then drill into the corresponding events without dropping active filters.
-- Create, find, apply, update, rename and delete named searches within a case. Search definitions retain filters and sorting after the case is saved and reopened; raw evidence is unchanged.
-- Keep existing schema-1 cases readable. Search definitions use a separately versioned optional extension created on first write; browser preview searches remain memory-only.
-
-See the [Delivery 3 acceptance guide](docs/delivery-3-acceptance.md) for exact behavior, compatibility and limitations, and the [validation record](docs/delivery-3-validation.md) for actual results. Delivery 3 was accepted for integration through PR #25.
-
-### Implemented in the Delivery 4 review build
-
-- Define single-line text readers with named regex captures in **Parsers**, preview up to 64 KiB / 100 lines using the actual local reader, and inspect raw text, fields and diagnostics.
-- Save immutable profile revisions within a case and select a specific revision for the next import. Each imported source retains the full definition and digest used; later edits leave existing evidence unchanged.
-- Reopen profile history with the case, keep existing schema-1 cases readable and retain the existing transactional import/cancellation behavior.
-
-See the [Delivery 4 acceptance guide](docs/delivery-4-acceptance.md) for the starter application format, supported fields, limits and compatibility, and the [validation record](docs/delivery-4-validation.md) for executed checks. Custom profile creation and preview require the desktop app. Human acceptance and explicit merge authorization remain required.
-
-### Understanding parsing results
-
-| Status                         | Meaning                                                                                                 |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------- |
-| **Parsed**                     | The reader accepted the record without field-validation errors.                                         |
-| **Partial — partially parsed** | Some fields were recovered, but others failed validation. Recoverable fields remain available.          |
-| **Unparsed**                   | The record could not be interpreted as a supported structured event. Its raw content remains available. |
-
-Warnings are counted independently of parsing status. For example, a text record can be Parsed while carrying an encoding warning. Explicit plain-text mode marks successfully read lines Parsed without claiming structured extraction. Missing optional fields do not automatically mean parsing failed, and a Parsed status is not a guarantee of evidential reliability.
-
-## Supported log formats
-
-| Reader               | Availability              | Supported scope                                                                                                                              |
-| -------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Apache access        | Delivery 0 and Delivery 1 | Standard Common and Combined layouts; not every configurable Apache `LogFormat`.                                                             |
-| Plain text           | Delivery 0 and Delivery 1 | Uncompressed text, one retained record per source line, without structured extraction.                                                       |
-| Nginx access         | Delivery 1                | Standard Common/Combined access layouts; custom layouts and Nginx error logs are not supported.                                              |
-| JSON Lines           | Delivery 1                | One JSON object per line. Known HTTP/date aliases are normalized; original fields, including nested values, remain available for inspection. |
-| Syslog               | Delivery 2                | RFC 5424 version 1 and BSD HOST TAG[PID]: MSG file layout; no transport framing.                                                             |
-| Netfilter / iptables | Delivery 2                | Netfilter LOG key/value payloads, bare or wrapped in supported Syslog.                                                                       |
-| HAProxy HTTP         | Delivery 2                | Standard option httplog layout, optional captured headers and supported Syslog wrappers.                                                     |
-| ModSecurity audit    | Delivery 2                | Native ModSecurity 2.x serial A–Z transactions, at most 1 MiB per event.                                                                     |
-
-Delivery 4 adds explicitly selected custom single-line readers through local profiles; see the [profile contract](docs/delivery-4-acceptance.md). Auto detection never chooses a custom profile.
-
-Auto mode recognizes Apache-compatible access layouts; Delivery 1 also recognizes JSON objects. Apache and Nginx Combined layouts overlap, so automatic recognition cannot establish which server produced a record. Choose Nginx explicitly in Delivery 1 to label those events Nginx.
-
-In the JSON Lines reader, malformed JSON, non-object values and blank lines remain Unparsed with diagnostics. Exact JSON filters cover top-level strings, numbers and booleans. See the [reader/date rules][mvp1-formats] for aliases, duplicate-key handling and timestamp validation.
-
-Delivery 2 adds explicit security readers for the selected layouts above. Apache error logs, other vendor/custom firewall or WAF layouts, binary logs and arbitrary multiline grouping remain outside scope. Future format support is listed in the [roadmap](#roadmap).
-
-## Screenshots
-
-These captures show the integrated Delivery 1 v0.2.1 build with synthetic evidence in the labeled browser preview. The default workspace prioritizes the logs; statistics and additional filters open on demand.
-
-Compact event exploration with raw content visible:
-
-![Delivery 1 compact log table with source and parsing filters](https://raw.githubusercontent.com/a-cisse/dfir-log-explorer/9684e828fbc9c84ff87a95d7504cb6f81aa934bc/docs/images/mvp-1-minimal-light.png)
-
-Inspecting a partially parsed event alongside the logs:
-
-![Delivery 1 inspector showing the original log line and invalid timestamp diagnostic](https://raw.githubusercontent.com/a-cisse/dfir-log-explorer/9684e828fbc9c84ff87a95d7504cb6f81aa934bc/docs/images/mvp-1-minimal-inspector.png)
-
-See the [minimal workspace report][mvp1-workspace] for layout checks and Dark mode. The [Delivery 0 redesign report](docs/ui-ux-redesign.md) retains the earlier interface captures.
+| Question                                         | Sources                                | Analyst workflow                                                                                                              |
+| ------------------------------------------------ | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| What followed the 401 responses?                 | Apache, Nginx, HAProxy HTTP            | Filter by path, inspect client addresses and compare subsequent requests with dated proxy records.                            |
+| Which destination ports appear for this address? | Netfilter / iptables LOG               | Filter by client IP and `firewall.DPT`. Read the raw prefix and flags before interpreting a firewall decision.                |
+| What did the web application firewall record?    | ModSecurity 2.x and access logs        | Inspect the transaction, messages and response. Compare the request path and time with the access log manually.               |
+| Which events are missing from the timeline?      | Syslog, JSON Lines or application logs | Select missing or invalid timestamps. Check the original date, reader attributes and diagnostics before assigning a sequence. |
 
 ## Getting started
 
-### Download a desktop test build
+### Download a desktop build
 
-Initial supported platforms are **Ubuntu 24.04 x64** and **Windows 11 x64**. Successful CI runs provide:
+Test builds target **Ubuntu 24.04 x64** and **Windows 11 x64**. Look for a successful `main` run in [desktop builds](https://github.com/alexCoding42/dfir-log-explorer/actions/workflows/mvp-2.yml). Verify the commit, download the matching artifact and extract the ZIP. Artifacts expire after **14 days**. If no newer artifacts are available, [build from source](#build-from-source).
 
-- `dfir-log-explorer-linux`: a `.deb` package and application executable.
-- `dfir-log-explorer-windows`: an NSIS setup executable.
+| Artifact                    | Installation                                                                                                                                                                            |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dfir-log-explorer-linux`   | Install the `.deb` with your package manager. The archive also includes the executable. Linux uses WebKitGTK.                                                                           |
+| `dfir-log-explorer-windows` | Run the **unsigned** NSIS setup executable as the current user. A fresh install defaults to `%LOCALAPPDATA%\Programs\DFIR Log Explorer`. Setup includes the offline WebView2 installer. |
 
-For the new readers, use the [Delivery 2 workflow](https://github.com/a-cisse/dfir-log-explorer/actions/workflows/mvp-2.yml) and its acceptance guide. The [Delivery 1 workflow](https://github.com/a-cisse/dfir-log-explorer/actions/workflows/mvp-1.yml) remains available for manual builds of historical revisions. Check the branch and commit shown by the run, download your platform's artifact and extract it. In Delivery 1 v0.2.1, the setup executable (Windows), or package and executable (Linux), appear directly at the ZIP root. Artifacts depend on successful platform builds and are retained for 14 days; build locally if a suitable artifact is unavailable.
+Packaged builds require neither Node.js nor Rust. Check **Settings → About** for the installed version.
 
-On Ubuntu, install the `.deb` using your normal package manager. On Windows, run the setup executable normally. A fresh installation proposes `%LOCALAPPDATA%\Programs\DFIR Log Explorer` for the current user without requesting administrator elevation. Start menu shortcuts and uninstall registration are user-specific. Existing installation directories and explicitly chosen destinations are retained. Windows test packages are unsigned. Follow the [Delivery 0 acceptance guide](docs/mvp-0-acceptance.md) or [Delivery 1 acceptance guide][mvp1-acceptance] for the version you downloaded. See [build verification](docs/ci/README.md) for the integrated workflow and [Delivery 1 build verification][mvp1-builds] for the corrected downloads.
+### Try the synthetic preview
 
-Packaged applications do not require Rust or Node.js runtimes. They use the operating system's webview: WebKitGTK on Linux and WebView2 on Windows. The Windows package embeds the offline WebView2 installer, so installing that runtime does not require an Internet connection. The shared runtime can subsequently be maintained by Windows; bundling a fixed runtime is a future distribution improvement.
-
-### Build locally
-
-Install **Rust 1.99.0**, selected by [rust-toolchain.toml](rust-toolchain.toml), and **Node.js 24 LTS**. Exact dependency resolutions are committed in [Cargo.lock](Cargo.lock) and [package-lock.json](package-lock.json).
-
-On Ubuntu 24.04, install the desktop build prerequisites:
+With Git and Node.js 24 LTS installed, run the following commands.
 
 ```sh
-sudo apt-get install --no-install-recommends build-essential pkg-config libwebkit2gtk-4.1-dev librsvg2-dev patchelf
-```
-
-On Windows, install Microsoft C++ Build Tools with the **Desktop development with C++** workload and the Windows SDK. Install WebView2 if unavailable. See the official [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for platform setup.
-
-```sh
-git clone https://github.com/a-cisse/dfir-log-explorer.git
+git clone https://github.com/alexCoding42/dfir-log-explorer.git
 cd dfir-log-explorer
-```
-
-A fresh clone checks out `main`. Delivery 3 is integrated through PR #25; the Delivery 4 review implementation is on `codex/12-15-delivery-4`. Check the revision before reproducing a validation build.
-
-Then install dependencies and launch the desktop application:
-
-```sh
-npm ci
-npm run desktop:dev
-```
-
-Build an installer for the checked-out version:
-
-```sh
-npm run desktop:build
-```
-
-Bundles normally appear under `target/release/bundle/`. On Windows, use `npm run desktop:build -- --target x86_64-pc-windows-msvc` for consistent packaging; output then appears under `target/x86_64-pc-windows-msvc/release/bundle/`. This explicit target keeps static-runtime flags separate from procedural-macro host builds.
-
-### Preview the interface
-
-```sh
 npm ci
 npm run dev
 ```
 
-Open `http://127.0.0.1:1420` and choose **Explore a synthetic sample**. Browser mode explores only the bundled synthetic sample. **Real file imports require the desktop application.** The preview has no upload API and does not implement a second production parser.
+Open `http://127.0.0.1:1420` and choose **Explore a synthetic sample**. The browser uses bundled data and keeps searches in memory. **File imports, persistent cases, custom parsing and exports require the desktop app.**
 
-## Usage
+### Build from source
 
-1. Select **Auto detect** or the appropriate preconfigured reader, then choose **Import log file** in the desktop app. For a first walkthrough, use the synthetic sample.
-2. Start reading logs and check their Parsed, Partial, Unparsed and warning indicators before relying on extracted fields. Delivery 1 shows raw content by default; add extracted-field columns as needed.
-3. Search for an IP address, request path or timestamp. In the sample, `POST /LOGIN` matches two events regardless of case.
-4. Combine exact-field, parsing or warning filters with a UTC time range. In Delivery 1, open **Filters** for additional controls, or **Statistics** for aggregates and timeline intervals. Selecting an interval returns to matching logs.
-5. Select an event and switch between **Details**, **Raw Log** and **Parse Diagnostics**. Check the original line and byte offset against the source when necessary.
-6. In **Delivery 1**, open **Case → Save case as…** to retain the analysis, add further sources with **Import log file**, and select a source or all sources for exploration. Use **Case → Open case…** to resume the saved investigation.
+Clone the repository and run `npm ci` as above. Stop the preview if running. Use [Rust 1.99.0](rust-toolchain.toml) and install the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
 
-Table/inspector timestamps retain source offsets; timeline intervals and time filters use UTC, with an inclusive start and exclusive end. Missing or invalid timestamps stay outside time ranges and the timeline. Delivery 1 rejects ambiguous JSON dates and does not guess the units of numeric timestamps; see the [date rules][mvp1-formats].
+- **Ubuntu 24.04** — install the native build dependencies.
 
-Shortcuts include **Ctrl/Cmd O** to import, **Ctrl/Cmd K** to focus search, arrow keys to navigate visible rows, **Enter** to inspect and **Esc** to close the inspector or help (also the Case menu in Delivery 1).
+  ```sh
+  sudo apt-get install --no-install-recommends build-essential pkg-config libwebkit2gtk-4.1-dev librsvg2-dev patchelf
+  ```
 
-### Delivery 5 ingestion and export
+- **Windows** — install Microsoft C++ Build Tools with **Desktop development with C++**, the Windows SDK and WebView2.
 
-Expand **Ingestion and export** for checkpoint imports into a saved case, resuming/discarding incomplete imports, and exporting all filtered results across pages. Ordinary imports retain atomic cancellation. Gzip is detected automatically. Exports use CSV (structured JSON cells) or JSON Lines, include provenance and optionally raw evidence, and never overwrite existing files. See the [full contract and review scenarios](docs/delivery-5-acceptance.md).
+Launch the desktop app with `npm run desktop:dev`. To build an installer on its target platform, use the matching command below.
 
-## Technical limits and local data handling
+| Platform | Command                                                    | Bundle directory                                |
+| -------- | ---------------------------------------------------------- | ----------------------------------------------- |
+| Linux    | `npm run desktop:build`                                    | `target/release/bundle/`                        |
+| Windows  | `npm run desktop:build -- --target x86_64-pc-windows-msvc` | `target/x86_64-pc-windows-msvc/release/bundle/` |
 
-### Sessions and cases
+### First investigation
 
-- **Delivery 0:** One temporary source. A successful new import replaces the previous dataset; normal application exit removes session storage.
-- **Delivery 1:** Imports append sources. **Save case as…** retains all imported evidence; saved cases retain later successful imports automatically. Saving does not overwrite existing files. Cases use schema version 1, with no automatic migration of unknown versions.
-- Unsaved Delivery 1 cases remain temporary. A populated temporary case must be saved before switching cases through the UI. Saved cases have no source-removal function. Delivery 3 adds per-case saved-search definitions.
-- Saved cases contain raw evidence, extracted fields, source paths and hashes without application encryption. Close a case or the application before copying/backing it up because DuckDB can use an adjacent write-ahead log. Crashes or forced termination can leave temporary storage behind; secure erasure is not implemented.
+1. Open the desktop app. Choose **Nginx Access** and **Import log file** to load the synthetic fixture [nginx-access.log](tests/fixtures/nginx-access.log). Switch to **Apache Common / Combined** and import [apache-mixed.log](tests/fixtures/apache-mixed.log).
+2. Keep **All sources** selected. Expect 17 events, including two Partial and two Unparsed. Use **Columns** to show client IP, method and HTTP status.
+3. Search for `POST /login`. All three matches returned 401. Use **Saved searches → Save as new** after entering a name.
+4. Clear the search. Filter by **Partial** and select Apache line 12. Compare **Details**, **Raw Log** and **Parse Diagnostics**. The request has a valid response code but no usable date.
+5. Clear the status filter. Open **Statistics**, select a path or zoom into an interval, then return to the matching logs.
+6. Choose **Case → Save case as…**. Later successful imports persist automatically. Use **Case → Open case…** to resume and apply the named search.
 
-### Import and query boundaries
+### Resume an import or export findings
 
-- Sources are read-only. Accepted imports retain original bytes, including line terminators and invalid UTF-8, alongside decoded display text. Invalid UTF-8 uses replacement characters for display; original bytes remain stored.
-- Use stable source files. Size or modification-time changes detected during import cause rollback. Those checks and SHA-256 fingerprints do not constitute forensic acquisition or a complete chain-of-custody system.
-- Text and gzip are supported, with a 10 GiB decoded-source limit. ZIP, EVTX and UTF-16 signatures remain unsupported. Gzip provenance distinguishes compressed and decoded hashes/offsets. Dedicated binary readers, additional encodings and arbitrary multiline grouping are future work. Delivery 2 supports native ModSecurity 2.x transactions up to 1 MiB.
-- A line exceeding **1 MiB**, including its terminator, causes an explicit error and full rollback; it is not silently truncated.
-- DuckDB's **512 MB buffer-memory budget is not a process-wide RAM limit**. Original bytes and decoded text are both stored, so sufficient local disk space is required.
-- Searches scan text/fields and sorting runs in DuckDB. Unfiltered pages use event-ID boundaries; deep filtered offsets can become slower. Full-text indexing is future work.
-- List fields are bounded previews, including URLs and user agents. Selecting an event returns its complete extracted fields and raw text; Delivery 1 returns full JSON objects only in event details.
-- One import runs at a time. Queries and event details are unavailable during import. Cancellation or failure preserves the previous dataset/sources.
+Open **Ingestion and export** in the desktop app.
 
-### Local operation
+- **Import with checkpoints…** requires a saved case. Every 10,000 complete events, the app saves a checkpoint. **Cancel import** pauses the work. Incomplete sources stay hidden from searches, statistics and exports.
+- **Resume import…** requires the unchanged original file at its original path. The app verifies the file hashes and reuses the saved reader or profile revision. **Discard incomplete import** removes staged work and keeps completed sources.
+- **Export filtered results…** writes every match across all pages in the selected order. Choose JSON Lines or CSV with structured JSON cells. Both include source provenance. Select **Include raw evidence** to add raw content. Choose a new destination because exports never overwrite existing files.
 
-Analysis runs locally without an account, API key or cloud backend. The application has no telemetry, remote UI resources, remote parser downloads or automatic application updater. DuckDB external access and automatic extension downloads are disabled. Dependency downloads during development/building are separate from application runtime.
+See the [ingestion and export guide](docs/delivery-5-acceptance.md) for recovery scenarios and export schemas.
 
-This does not establish a verified zero-egress environment: operating-system services, antivirus and the shared WebView2 runtime have their own behavior. Interactive Windows acceptance and a fresh native/offline traffic audit were not performed for Delivery 1. Read the [privacy notes](docs/privacy.md) for Delivery 0 and the [Delivery 1 privacy notes][mvp1-privacy] for saved-case handling.
+### Desktop gallery
 
-## Roadmap
+Native Linux v0.5.0 with synthetic data. The inspector and timeline use the bundled Apache sample. The search and statistics use both files from the walkthrough. Select a title to open the full image.
 
-The project advances through **deliveries**, retaining the former stage numbers 0–5. Each delivery needs human acceptance and the next needs a separate development authorization. There are no promised release dates or automatic merges. [Project 4](https://github.com/users/a-cisse/projects/4) and [Issues](https://github.com/a-cisse/dfir-log-explorer/issues) hold live progress, priorities, estimates and decisions; the [roadmap](docs/roadmap.md) defines scope and historical references.
+|                              [Investigate a missing timestamp](docs/images/partial-event.png)                               |                             [Reuse a search across two sources](docs/images/saved-login-search.png)                             |
+| :-------------------------------------------------------------------------------------------------------------------------: | :-----------------------------------------------------------------------------------------------------------------------------: |
+| ![Apache line 12 with its invalid date, surviving fields, raw text, SHA-256 and byte offset](docs/images/partial-event.png) |              ![Named login search returning one Nginx and two Apache requests](docs/images/saved-login-search.png)              |
+|                        **[Compare source totals and top values](docs/images/source-statistics.png)**                        |                                   **[Inspect a UTC interval](docs/images/http-timeline.png)**                                   |
+|            ![Parsing totals, HTTP responses, clients and paths for 17 events](docs/images/source-statistics.png)            | ![HTTP responses in the Apache sample filtered by +0000 with the 09:14:03 UTC interval selected](docs/images/http-timeline.png) |
 
-| Stage      | Scope and tracking                                                                                                                                                                                                                                                                    |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Delivery 0 | Accepted and integrated: single-source exploration, Apache/text readers, parsing diagnostics, raw inspection, filters, sorting, basic statistics and timeline. Historical PRs #1 and #2 are preserved.                                                                                |
-| Delivery 1 | Integrated: persistent cases, multiple sources, Nginx/JSON Lines, structured/date filters and compact workspace. Historical PRs #3, #4 and #5 are preserved.                                                                                                                          |
-| Delivery 2 | Accepted and integrated on 2026-10-19: Syslog, Netfilter/iptables, HAProxy HTTP and bounded native ModSecurity audit in [PR #6](https://github.com/a-cisse/dfir-log-explorer/pull/6). Acceptance and integration record: [#8](https://github.com/a-cisse/dfir-log-explorer/issues/8). |
-| Delivery 3 | Accepted and integrated on October 22, 2026 through PR #25: expanded timeline/statistics workflows and saved searches. [Delivery 3 — Exploration and saved searches](https://github.com/a-cisse/dfir-log-explorer/milestone/2). Basic timeline/statistics already exist.              |
-| Delivery 4 | Authorized review implementation: local parsing profiles, preview, version history and profile-based import. [Delivery 4 — Local parsing profiles](https://github.com/a-cisse/dfir-log-explorer/milestone/3).                                                                         |
-| Delivery 5 | Authorized: measurements, measured optimization, resumable ingestion, gzip and exports; see the [acceptance contract](docs/delivery-5-acceptance.md). [Delivery 5 — Volume, ingestion and exports](https://github.com/a-cisse/dfir-log-explorer/milestone/4).                         |
-| To explore | Uncommitted: binary readers, correlations and annotations. [To explore — Future work to agree](https://github.com/a-cisse/dfir-log-explorer/milestone/5).                                                                                                                             |
+## Supported log formats
 
-Future feature Issues remain in Backlog until authorized. Necessary performance work can occur within an earlier authorized delivery. Existing `mvp-*` documentation paths, workflow IDs and branch names remain valid historical references; no retrospective development tickets have been manufactured.
+**Auto detect** recognizes Apache-compatible access records and JSON objects. Unknown lines remain searchable as Unparsed. Apache and Nginx layouts overlap, so the match alone cannot identify the server.
 
-## Contributing
+| Reader               | Selection                      | Supported layout and limits                                                                                                                                                               |
+| -------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Apache access        | Auto or explicit               | Common and Combined. Custom `LogFormat` layouts and error logs are outside this reader.                                                                                                   |
+| Nginx access         | Explicit for Nginx attribution | Standard Common/Combined access layouts only.                                                                                                                                             |
+| Plain text           | Explicit                       | One record per line, without structured extraction.                                                                                                                                       |
+| JSON Lines           | Auto or explicit               | One object per line. Known aliases populate common fields. Inspect nested values and filter exact top-level scalars. Blank, malformed and non-object lines are Unparsed in explicit mode. |
+| Syslog               | Explicit                       | RFC 5424 version 1 or BSD `Mmm dd HH:mm:ss HOST TAG[PID]: MSG`, one message per line. No transport framing. BSD lacks year and zone.                                                      |
+| Netfilter / iptables | Explicit                       | Bare or Syslog-wrapped LOG fields including IN, OUT, SRC, DST and PROTO. No inferred verdict.                                                                                             |
+| HAProxy HTTP         | Explicit                       | Standard `option httplog`, optional captured headers and supported Syslog wrappers. Offset-free request times stay undated.                                                               |
+| ModSecurity audit    | Explicit                       | Native 2.x serial transactions from A through matching Z. No JSON audit, concurrent directories or arbitrary multiline grouping.                                                          |
+| Local profile        | Explicit saved revision        | Full-line Rust regex with named captures. Single-line text only.                                                                                                                          |
 
-Report issues with the application build/commit, operating system, source format and a reproducible **synthetic** example. Reader changes should include fixtures and tests that verify extraction, timestamp handling, diagnostics and access to original content. Propose changes on a feature branch through a pull request targeting `main`.
+**Parsed** means the reader accepted the record, including plain text without extracted fields. **Partial** keeps recoverable fields when validation or framing fails. **Unparsed** retains the original record when the reader cannot interpret it. Warnings count independently. Even a Parsed line can carry an encoding warning. Parsing status establishes neither reliability nor incident severity.
 
-Keep private evidence out of issues, commits and build artifacts. The repository ignores agent instruction files, private configuration, credentials/environment overrides, private case/data/export directories and build output. Only synthetic examples under `tests/fixtures/` are intended for version control. `.gitignore` does not remove files already tracked or published in history; review every commit for sensitive content.
+The JSON reader accepts explicit offsets or integer epoch milliseconds in `timestamp_ms`. It never guesses units for a numeric `timestamp`. See [access and JSON date rules](docs/mvp-1-formats.md), [security reader contracts](docs/mvp-2-formats.md) and [profile limits](docs/delivery-4-acceptance.md).
 
-### Development checks
+<details>
+<summary>Preview a custom reader for an application log</summary>
 
-Run these commands from the repository root:
+In **Parsers**, try the starter pattern with [application.log](tests/fixtures/application.log). **Preview profile** runs the desktop reader on up to 100 lines and 64 KiB. Expect two Parsed, one Partial and one Unparsed. Save a revision, then choose **Use revision 1 for next import**. Later edits create new revisions and leave previous imports unchanged.
+
+![Native profile editor showing a saved revision, named captures and an invalid timestamp in the preview](docs/images/delivery-4-native.png)
+
+</details>
+
+## Investigation workflow
+
+```mermaid
+flowchart TB
+    subgraph Ingest["Import a collected file"]
+        direction LR
+        Choose["Choose a reader<br/>or Auto detect"] --> Open["Open read-only<br/>Assign source ID"]
+        Open --> Read["Start transaction"]
+    end
+    subgraph Parse["Process each record with the selected reader or auto detection"]
+        direction LR
+        Match["Read record<br/>Update SHA-256"] --> Check["Parse and validate<br/>fields and timestamps"]
+        Check --> Keep["Store bytes, fields<br/>and diagnostics"]
+    end
+    subgraph Case["Local case"]
+        direction LR
+        Commit["Check file stability<br/>Commit source and events"] --> Filter["Search, filter and sort<br/>Save or reopen case"]
+        Filter --> Chart["Explore timeline<br/>and statistics"]
+    end
+    subgraph Review["Investigation"]
+        direction LR
+        Inspect["Inspect matching<br/>and undated events"] --> Trace["Check raw content<br/>and provenance"]
+        Trace --> Decide["Analyst interprets<br/>the findings"]
+    end
+    Ingest --> Parse --> Case --> Review
+```
+
+Partial and Unparsed records stay in the case. Ordinary imports roll back on cancellation, oversized records or detected source changes. Checkpoint imports retain committed batches until completion or discard. Both modes preserve earlier sources. Only one import runs at a time. Queries and event details pause until it finishes.
+
+## Forensic integrity by design
+
+| Principle                   | Implementation                                                                                                                                                        | Operational value                                                                                                    |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Identify the source         | Read-only access, distinct source IDs, paths and separate SHA-256 hashes for compressed and decoded bytes.                                                            | Distinguish duplicate imports and compare a file with its recorded fingerprint.                                      |
+| Preserve the record         | Retain decoded bytes including terminators, physical lines, decoded byte offsets and multiline ranges. Display replaces invalid UTF-8 and omits the final terminator. | Locate the source record even when displayed text differs from the bytes.                                            |
+| Make uncertainty visible    | Validate fields independently and retain diagnostics. Keep source offsets and compare UTC instants using an inclusive start and exclusive end.                        | Compare events across time zones. Review undated events separately because UTC ranges and the timeline exclude them. |
+| Preserve the interpretation | Each custom import stores its immutable profile revision, full definition and digest.                                                                                 | Recover the exact rule used even after someone edits the profile.                                                    |
+
+Use stable collected files. Size and modification-time checks can miss changes. Read-only import does not perform forensic acquisition. Fingerprints alone cannot establish chain of custody or make a case tamper-proof.
+
+## Software architecture
+
+These layers describe responsibilities within the local desktop app. The browser preview uses a separate adapter with synthetic data.
+
+```mermaid
+flowchart TB
+    subgraph UI["React and TypeScript"]
+        direction TB
+        Explore["Table and inspector"]
+        Chart["Timeline and statistics"]
+        Manage["Cases and profiles"]
+    end
+    subgraph Desktop["Tauri 2"]
+        direction TB
+        IPC["Commands and progress"]
+        Dialog["Native file dialogs"]
+    end
+    subgraph Core["Rust · dfir-log-core"]
+        direction TB
+        Import["Import and hashing"]
+        Parse["Parsing and validation"]
+        Query["Queries and cases"]
+    end
+    subgraph Storage["Embedded DuckDB · temporary or saved case"]
+        direction TB
+        Data[("Sources and raw bytes")]
+        Events[("Events and attributes")]
+        Rules[("Searches and profile revisions")]
+    end
+    UI <-->|Requests and results| Desktop
+    Desktop <-->|Paths, queries and results| Core
+    Logs["Collected files<br/>or synthetic fixtures"] -->|Read-only| Core
+    Core <-->|Transactions and queries| Storage
+    Core -->|Filtered results| Export["CSV or JSON Lines"]
+```
+
+### Engineering decisions and technology stack
+
+- **Desktop boundary.** Tauri hosts the React interface in the system webview. Rust retains the paths selected through native dialogs. The core can run tests without a GUI, while each platform still needs interactive checks.
+- **Parsing.** Rust `regex`, Chrono and Serde JSON support explicit validation. Local profiles share the import parser with preview. Their bounded syntax excludes scripts and arbitrary multiline rules.
+- **Storage.** DuckDB handles transactions, sorting and aggregates in-process. Keeping both raw bytes and decoded text costs disk space. Schema 1 uses optional, versioned search and profile storage. Unknown versions have no automatic migration. Use v0.6.0 or later for gzip provenance and cases with pending imports.
+- **Result size.** TanStack Table and TanStack Virtual render only a subset of each page, which holds up to 500 events. Raw previews stop at 240 characters. Select a row for full details. Breakdowns cover all matches, while parsing totals describe the selected source scope.
+- **Query cost.** Unfiltered source-order pages use event ID boundaries. A four-page cache speeds up repeated queries. Uncached literal search scans data without a full-text index. Deep filtered pages and uncached groupings can be slow. The **512 MB** DuckDB buffer budget covers only part of process memory. See the [measurement protocol](docs/performance.md).
+
+## AI-assisted engineering and human ownership
+
+The project uses AI during development. The application runs local readers and queries without an AI model. Analysts interpret the evidence.
+
+For local profiles, the owner chose the `date | level | message` layout, named captures and per-case storage. [PR #27](https://github.com/alexCoding42/dfir-log-explorer/pull/27) documents how Codex implemented the Rust reader, profile editor, persistence, fixtures and tests. The [validation record](docs/delivery-4-validation.md) separates executed checks from manual scenarios. The owner accepted that scope and authorized [integration](https://github.com/alexCoding42/dfir-log-explorer/commit/fc072bcb92e9d8d793279d017c1d51cde2ee9c41). Each subsequent delivery needs separate authorization.
+
+## Testing and validation
+
+[Rust tests](crates/log-core/tests) cover malformed records, timestamps, byte retention, provenance, rollback, case compatibility and profile revisions. Vitest and [Playwright](tests/ui) exercise the synthetic preview. Native Linux scenarios also exercise Tauri commands, file dialogs and case reopening.
+
+The [Delivery 5 validation record](docs/delivery-5-validation.md) covers crash recovery, gzip integrity, export correctness and synthetic engine measurements at 100,000 and 1,000,000 events. Repeated page queries benefited from caching. Some uncached timings regressed. See [PR #28](https://github.com/alexCoding42/dfir-log-explorer/pull/28) for platform checks. Interactive Windows testing and a fresh native network audit remain outstanding.
+
+<details>
+<summary>Development checks and synthetic fixture generation</summary>
+
+After `npm ci`, run from the repository root.
 
 ```sh
 npm run build
 cargo fmt --all --check
 cargo test -p dfir-log-core --locked
+cargo test --workspace --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 npm test
 npx playwright install chromium
@@ -270,27 +252,42 @@ npm run test:e2e
 npm run format:check
 ```
 
-The core can be tested without desktop libraries. Workspace Clippy requires the platform's Tauri prerequisites. For workspace tests, build the UI assets first with `npm run build`, then run `cargo test --workspace --locked`.
+Core tests run without desktop libraries. Workspace tests and Clippy require desktop prerequisites. On Windows add `--target x86_64-pc-windows-msvc` to Cargo test and Clippy commands before any `--` separator.
 
-On Windows, append `--target x86_64-pc-windows-msvc` to Cargo test and Clippy commands, before Clippy's `--` separator. See [build verification](docs/ci/README.md) for the integrated CI checks and platform packaging.
-
-The bundled preview fixture is generated by the same Rust engine used in the desktop app:
+To regenerate the bundled browser sample from the Rust engine, run the following command and review the resulting diff.
 
 ```sh
 cargo run -p dfir-log-core --example export_demo --locked > src/demo-data.json
 ```
 
-Additional documentation: [architecture](docs/architecture.md), [UI/UX audit](docs/ui-ux-audit.md), [redesign delivery report](docs/ui-ux-redesign.md), [performance](docs/performance.md), and [Delivery 1 architecture][mvp1-architecture].
+</details>
 
-## License and acknowledgments
+## Privacy and limitations
 
-Project code is licensed under the [MIT License](LICENSE). The locally bundled Inter font is distributed under the [SIL Open Font License](public/licenses/Inter-OFL.txt). Dependency licenses remain applicable to their respective components.
+- **Protect local evidence.** Temporary storage, saved cases and exports are unencrypted by the app. Cases can contain raw logs, paths, search terms and profile definitions. Close the case before backup because DuckDB may use an adjacent write-ahead log. Saving requires a new file. Individual sources cannot be removed.
+- **Manage temporary files.** Save a populated temporary case before switching. Normal exit cleans up temporary storage, but crashes can leave files behind. There is no secure erasure.
+- **Check input limits.** Use regular UTF-8 text files, plain or gzip. The app detects gzip automatically and decodes up to **10 GiB** per compressed source into temporary storage. ZIP, EVTX and UTF-16 remain unsupported. Each physical line and each grouped transaction must fit within **1 MiB including terminators**.
+- **Check the host environment.** The app requires no account or cloud backend and has no telemetry, remote parser downloads or automatic updater. DuckDB external access and automatic extension downloads are disabled. OS services, antivirus and webview maintenance remain outside the app's control. Zero network egress has not been established.
 
-[mvp1-acceptance]: https://github.com/a-cisse/dfir-log-explorer/blob/9684e828fbc9c84ff87a95d7504cb6f81aa934bc/docs/mvp-1-acceptance.md
-[mvp1-formats]: https://github.com/a-cisse/dfir-log-explorer/blob/9684e828fbc9c84ff87a95d7504cb6f81aa934bc/docs/mvp-1-formats.md
-[mvp1-validation]: https://github.com/a-cisse/dfir-log-explorer/blob/9684e828fbc9c84ff87a95d7504cb6f81aa934bc/docs/mvp-1-validation.md
-[mvp1-privacy]: https://github.com/a-cisse/dfir-log-explorer/blob/9684e828fbc9c84ff87a95d7504cb6f81aa934bc/docs/privacy.md
-[mvp1-roadmap]: https://github.com/a-cisse/dfir-log-explorer/blob/9684e828fbc9c84ff87a95d7504cb6f81aa934bc/docs/roadmap.md
-[mvp1-architecture]: https://github.com/a-cisse/dfir-log-explorer/blob/9684e828fbc9c84ff87a95d7504cb6f81aa934bc/docs/architecture.md
-[mvp1-workspace]: https://github.com/a-cisse/dfir-log-explorer/blob/9684e828fbc9c84ff87a95d7504cb6f81aa934bc/docs/minimal-workspace.md
-[mvp1-builds]: https://github.com/a-cisse/dfir-log-explorer/blob/9684e828fbc9c84ff87a95d7504cb6f81aa934bc/docs/ci/README.md
+## Project status and roadmap
+
+- **Integrated** — `main` includes [exploration and saved searches](https://github.com/alexCoding42/dfir-log-explorer/pull/25) and [local parsing profiles](https://github.com/alexCoding42/dfir-log-explorer/pull/27) through Delivery 4.
+- **Delivery 5** — The owner accepted the [v0.6.0 scope](docs/delivery-5-acceptance.md) on December 17, 2026 and authorized integration after successful checks. See [PR #28](https://github.com/alexCoding42/dfir-log-explorer/pull/28) for the merge record and the [milestone](https://github.com/alexCoding42/dfir-log-explorer/milestone/4) for individual work items.
+- **Exploratory backlog** — [binary readers, event correlation and annotations](https://github.com/alexCoding42/dfir-log-explorer/milestone/5) have no committed delivery.
+
+The [roadmap](docs/roadmap.md) defines scope and acceptance gates. Its review notes are historical snapshots. Follow [issues](https://github.com/alexCoding42/dfir-log-explorer/issues), [milestones](https://github.com/alexCoding42/dfir-log-explorer/milestones), [pull requests](https://github.com/alexCoding42/dfir-log-explorer/pulls) and [Project 4](https://github.com/users/alexCoding42/projects/4) (access required) for decisions and status. Each delivery requires human acceptance and explicit merge approval.
+
+## Documentation
+
+| Area                 | References                                                                                                                                                                                                                                                                                         |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Design and operation | [Architecture](docs/architecture.md) · [Privacy](docs/privacy.md) · [Performance](docs/performance.md) · [Packaging and installation (historical filenames)](docs/ci/README.md) · [CI checks](.github/workflows/mvp-2.yml)                                                                         |
+| Interface history    | [UX audit](docs/ui-ux-audit.md) · [Redesign](docs/ui-ux-redesign.md) · [Compact workspace](docs/minimal-workspace.md) · [Statistics](docs/statistics-design.md)                                                                                                                                    |
+| Acceptance guides    | [Foundation](docs/mvp-0-acceptance.md) · [Cases](docs/mvp-1-acceptance.md) · [Security readers](docs/mvp-2-acceptance.md) · [Investigation](docs/delivery-3-acceptance.md) · [Profiles](docs/delivery-4-acceptance.md) · [Volume, ingestion and exports](docs/delivery-5-acceptance.md)            |
+| Validation records   | [Foundation and measurements](docs/validation.md) · [Cases](docs/mvp-1-validation.md) · [Security readers](docs/mvp-2-validation.md) · [Investigation](docs/delivery-3-validation.md) · [Profiles](docs/delivery-4-validation.md) · [Volume, ingestion and exports](docs/delivery-5-validation.md) |
+
+## Contributing and license
+
+Report the build or commit, operating system, format and a reproducible **synthetic** example. Keep private evidence, credentials and case files out of the repository, issues, screenshots and CI artifacts. Submit changes through a pull request targeting `main`. Include reader fixtures and tests for extraction, dates, diagnostics and original content.
+
+Project code uses the [MIT License](LICENSE). The bundled Inter font uses the [SIL Open Font License](public/licenses/Inter-OFL.txt). Other dependencies retain their respective licenses.
