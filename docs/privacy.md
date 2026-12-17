@@ -14,7 +14,9 @@ Unsaved cases write decoded events, original bytes, extracted fields, and query 
 
 Normal engine teardown removes the temporary directory. A crash, power loss, or forced termination can leave files behind. The application does not automatically delete unidentified old directories. Deleting a file is not a guarantee of secure erasure on SSDs or backed-up filesystems.
 
-Saved `.dfir` cases retain raw evidence, normalized fields, original JSON fields, source paths, SHA-256 hashes and source summaries at the location explicitly selected by the user. They are not deleted on exit. DuckDB may create an adjacent write-ahead log while a case is open; close the case/application before copying it or making a backup. Searches and filters are not saved in the case. There is no application encryption, secure erase, source removal or automatic recovery/migration of unknown schema versions.
+Saved `.dfir` cases retain raw evidence, normalized fields, original JSON fields, source paths, SHA-256 hashes and source summaries at the location explicitly selected by the user. They are not deleted on exit. DuckDB may create an adjacent write-ahead log while a case is open. Close the case or application before copying it or making a backup.
+
+A [named search](delivery-3-acceptance.md) stores its query text, filters and sort order in the case. [Local parsing profiles](delivery-4-acceptance.md) retain revision history, and each custom import keeps the complete definition it used. Treat those definitions as sensitive when sharing or backing up cases. There is no application encryption, secure erase, source removal or automatic recovery/migration of unknown schema versions.
 
 Technical startup errors contain no log payloads. The UI displays import errors locally. The application does not create diagnostic files containing events or automatically upload debugging output.
 
