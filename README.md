@@ -4,7 +4,7 @@
 
 DFIR Log Explorer is a local-first desktop workspace for digital forensics and incident response. Parse collected logs, filter events across sources and explore a timeline. Open any result to compare extracted fields with the original record.
 
-**Early test build · v0.5.0** — [Delivery 4](https://github.com/alexCoding42/dfir-log-explorer/pull/27) is accepted and integrated into `main`. [Delivery 5](#project-status-and-roadmap) is under review. There is no stable release.
+**Early test build · v0.6.0** — [Delivery 5](#project-status-and-roadmap) adds resumable imports, gzip support and filtered exports. There is no stable release.
 
 ![Dark desktop workspace with Apache and Nginx events, parsing results and the original POST /login request beside its extracted fields](docs/images/investigation-workspace.png)
 
@@ -40,7 +40,7 @@ The workspace complements specialist parsers and centralized log platforms witho
 
 ### Download a desktop build
 
-Test builds target **Ubuntu 24.04 x64** and **Windows 11 x64**. Look for a successful `main` run in [desktop builds](https://github.com/alexCoding42/dfir-log-explorer/actions/workflows/mvp-2.yml). Verify the commit, download the matching artifact and extract the ZIP. Artifacts expire after **14 days**. The artifacts for the v0.5.0 integration run have expired. If no newer artifacts are available, [build from source](#build-from-source).
+Test builds target **Ubuntu 24.04 x64** and **Windows 11 x64**. Look for a successful `main` run in [desktop builds](https://github.com/alexCoding42/dfir-log-explorer/actions/workflows/mvp-2.yml). Verify the commit, download the matching artifact and extract the ZIP. Artifacts expire after **14 days**. If no newer artifacts are available, [build from source](#build-from-source).
 
 | Artifact                    | Installation                                                                                                                                                                            |
 | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -60,7 +60,7 @@ npm ci
 npm run dev
 ```
 
-Open `http://127.0.0.1:1420` and choose **Explore a synthetic sample**. The browser uses bundled data and keeps searches in memory. **File imports, persistent cases and custom parsing require the desktop app.**
+Open `http://127.0.0.1:1420` and choose **Explore a synthetic sample**. The browser uses bundled data and keeps searches in memory. **File imports, persistent cases, custom parsing and exports require the desktop app.**
 
 ### Build from source
 
@@ -89,6 +89,16 @@ Launch the desktop app with `npm run desktop:dev`. To build an installer on its 
 4. Clear the search. Filter by **Partial** and select Apache line 12. Compare **Details**, **Raw Log** and **Parse Diagnostics**. The request has a valid response code but no usable date.
 5. Clear the status filter. Open **Statistics**, select a path or zoom into an interval, then return to the matching logs.
 6. Choose **Case → Save case as…**. Later successful imports persist automatically. Use **Case → Open case…** to resume and apply the named search.
+
+### Resume an import or export findings
+
+Open **Ingestion and export** in the desktop app.
+
+- **Import with checkpoints…** requires a saved case. Every 10,000 complete events, the app saves a checkpoint. **Cancel import** pauses the work. Incomplete sources stay hidden from searches, statistics and exports.
+- **Resume import…** requires the unchanged original file at its original path. The app verifies the file hashes and reuses the saved reader or profile revision. **Discard incomplete import** removes staged work and keeps completed sources.
+- **Export filtered results…** writes every match across all pages in the selected order. Choose JSON Lines or CSV with structured JSON cells. Both include source provenance. Select **Include raw evidence** to add raw content. Choose a new destination because exports never overwrite existing files.
+
+See the [ingestion and export guide](docs/delivery-5-acceptance.md) for recovery scenarios and export schemas.
 
 ### Desktop gallery
 
@@ -156,16 +166,16 @@ flowchart TB
     Ingest --> Parse --> Case --> Review
 ```
 
-Partial and Unparsed records stay in the case. Cancellation, an oversized record or a detected source change rolls back the import and preserves earlier sources. Only one import runs at a time. Queries and event details pause until it finishes.
+Partial and Unparsed records stay in the case. Ordinary imports roll back on cancellation, oversized records or detected source changes. Checkpoint imports retain committed batches until completion or discard. Both modes preserve earlier sources. Only one import runs at a time. Queries and event details pause until it finishes.
 
 ## Forensic integrity by design
 
-| Principle                   | Implementation                                                                                                                                               | Operational value                                                                                                    |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
-| Identify the source         | Read-only access, distinct source IDs, paths and SHA-256 over the bytes read.                                                                                | Distinguish duplicate imports and compare a file with its recorded fingerprint.                                      |
-| Preserve the record         | Retain bytes including terminators, physical line numbers, byte offsets and multiline ranges. Display replaces invalid UTF-8 and omits the final terminator. | Locate the source record even when displayed text differs from the bytes.                                            |
-| Make uncertainty visible    | Validate fields independently and retain diagnostics. Keep source offsets and compare UTC instants using an inclusive start and exclusive end.               | Compare events across time zones. Review undated events separately because UTC ranges and the timeline exclude them. |
-| Preserve the interpretation | Each custom import stores its immutable profile revision, full definition and digest.                                                                        | Recover the exact rule used even after someone edits the profile.                                                    |
+| Principle                   | Implementation                                                                                                                                                        | Operational value                                                                                                    |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Identify the source         | Read-only access, distinct source IDs, paths and separate SHA-256 hashes for compressed and decoded bytes.                                                            | Distinguish duplicate imports and compare a file with its recorded fingerprint.                                      |
+| Preserve the record         | Retain decoded bytes including terminators, physical lines, decoded byte offsets and multiline ranges. Display replaces invalid UTF-8 and omits the final terminator. | Locate the source record even when displayed text differs from the bytes.                                            |
+| Make uncertainty visible    | Validate fields independently and retain diagnostics. Keep source offsets and compare UTC instants using an inclusive start and exclusive end.                        | Compare events across time zones. Review undated events separately because UTC ranges and the timeline exclude them. |
+| Preserve the interpretation | Each custom import stores its immutable profile revision, full definition and digest.                                                                                 | Recover the exact rule used even after someone edits the profile.                                                    |
 
 Use stable collected files. Size and modification-time checks can miss changes. Read-only import does not perform forensic acquisition. Fingerprints alone cannot establish chain of custody or make a case tamper-proof.
 
@@ -202,15 +212,16 @@ flowchart TB
     Desktop <-->|Paths, queries and results| Core
     Logs["Collected files<br/>or synthetic fixtures"] -->|Read-only| Core
     Core <-->|Transactions and queries| Storage
+    Core -->|Filtered results| Export["CSV or JSON Lines"]
 ```
 
 ### Engineering decisions and technology stack
 
 - **Desktop boundary.** Tauri hosts the React interface in the system webview. Rust retains the paths selected through native dialogs. The core can run tests without a GUI, while each platform still needs interactive checks.
 - **Parsing.** Rust `regex`, Chrono and Serde JSON support explicit validation. Local profiles share the import parser with preview. Their bounded syntax excludes scripts and arbitrary multiline rules.
-- **Storage.** DuckDB handles transactions, sorting and aggregates in-process. Keeping both raw bytes and decoded text costs disk space. Schema 1 uses optional, versioned search and profile storage. Unknown versions have no automatic migration. Older builds cannot read custom-reader sources.
+- **Storage.** DuckDB handles transactions, sorting and aggregates in-process. Keeping both raw bytes and decoded text costs disk space. Schema 1 uses optional, versioned search and profile storage. Unknown versions have no automatic migration. Use v0.6.0 or later for gzip provenance and cases with pending imports.
 - **Result size.** TanStack Table and TanStack Virtual render only a subset of each page, which holds up to 500 events. Raw previews stop at 240 characters. Select a row for full details. Breakdowns cover all matches, while parsing totals describe the selected source scope.
-- **Query cost.** Unfiltered source-order pages use event ID boundaries. Literal search scans data without a full-text index. Deep filtered pages and uncached groupings can be slow. The **512 MB** DuckDB buffer budget covers only part of process memory. See the [measurement protocol](docs/performance.md).
+- **Query cost.** Unfiltered source-order pages use event ID boundaries. A four-page cache speeds up repeated queries. Uncached literal search scans data without a full-text index. Deep filtered pages and uncached groupings can be slow. The **512 MB** DuckDB buffer budget covers only part of process memory. See the [measurement protocol](docs/performance.md).
 
 ## AI-assisted engineering and human ownership
 
@@ -222,7 +233,7 @@ For local profiles, the owner chose the `date | level | message` layout, named c
 
 [Rust tests](crates/log-core/tests) cover malformed records, timestamps, byte retention, provenance, rollback, case compatibility and profile revisions. Vitest and [Playwright](tests/ui) exercise the synthetic preview. Native Linux scenarios also exercise Tauri commands, file dialogs and case reopening.
 
-The [v0.5.0 main CI run](https://github.com/alexCoding42/dfir-log-explorer/actions/runs/43026037657) passed interface checks, release-mode Rust checks and Linux and Windows packaging, including automated Windows installation checks. Interactive Windows acceptance, a fresh native network audit and representative volume measurements remain gaps in the [local validation report](docs/delivery-4-validation.md).
+The [Delivery 5 validation record](docs/delivery-5-validation.md) covers crash recovery, gzip integrity, export correctness and synthetic engine measurements at 100,000 and 1,000,000 events. Repeated page queries benefited from caching. Some uncached timings regressed. See [PR #28](https://github.com/alexCoding42/dfir-log-explorer/pull/28) for platform checks. Interactive Windows testing and a fresh native network audit remain outstanding.
 
 <details>
 <summary>Development checks and synthetic fixture generation</summary>
@@ -253,27 +264,27 @@ cargo run -p dfir-log-core --example export_demo --locked > src/demo-data.json
 
 ## Privacy and limitations
 
-- **Protect local evidence.** Temporary storage and saved cases are unencrypted by the app. Cases can contain raw logs, paths, search terms and profile definitions. Close the case before backup because DuckDB may use an adjacent write-ahead log. Saving requires a new file. Individual sources cannot be removed.
+- **Protect local evidence.** Temporary storage, saved cases and exports are unencrypted by the app. Cases can contain raw logs, paths, search terms and profile definitions. Close the case before backup because DuckDB may use an adjacent write-ahead log. Saving requires a new file. Individual sources cannot be removed.
 - **Manage temporary files.** Save a populated temporary case before switching. Normal exit cleans up temporary storage, but crashes can leave files behind. There is no secure erasure.
-- **Check input limits.** Use regular, uncompressed UTF-8 text files. Known gzip, ZIP, EVTX and UTF-16 signatures are rejected. Each physical line and each grouped transaction must fit within **1 MiB including terminators**.
+- **Check input limits.** Use regular UTF-8 text files, plain or gzip. The app detects gzip automatically and decodes up to **10 GiB** per compressed source into temporary storage. ZIP, EVTX and UTF-16 remain unsupported. Each physical line and each grouped transaction must fit within **1 MiB including terminators**.
 - **Check the host environment.** The app requires no account or cloud backend and has no telemetry, remote parser downloads or automatic updater. DuckDB external access and automatic extension downloads are disabled. OS services, antivirus and webview maintenance remain outside the app's control. Zero network egress has not been established.
 
 ## Project status and roadmap
 
 - **Integrated** — `main` includes [exploration and saved searches](https://github.com/alexCoding42/dfir-log-explorer/pull/25) and [local parsing profiles](https://github.com/alexCoding42/dfir-log-explorer/pull/27) through Delivery 4.
-- **Authorized and under review** — [PR #28](https://github.com/alexCoding42/dfir-log-explorer/pull/28) proposes Delivery 5 (v0.6.0), with volume measurements, a result-page cache, resumable imports in saved cases, gzip input and filtered CSV/JSON Lines exports. These changes remain outside `main`. The [review contract](https://github.com/alexCoding42/dfir-log-explorer/blob/be240d11d728feb398289ebae47d0406a931d9ed/docs/delivery-5-acceptance.md) records authorization. See the [Delivery 5 milestone](https://github.com/alexCoding42/dfir-log-explorer/milestone/4) for individual work items.
+- **Delivery 5** — The owner accepted the [v0.6.0 scope](docs/delivery-5-acceptance.md) on December 17, 2026 and authorized integration after successful checks. See [PR #28](https://github.com/alexCoding42/dfir-log-explorer/pull/28) for the merge record and the [milestone](https://github.com/alexCoding42/dfir-log-explorer/milestone/4) for individual work items.
 - **Exploratory backlog** — [binary readers, event correlation and annotations](https://github.com/alexCoding42/dfir-log-explorer/milestone/5) have no committed delivery.
 
 The [roadmap](docs/roadmap.md) defines scope and acceptance gates. Its review notes are historical snapshots. Follow [issues](https://github.com/alexCoding42/dfir-log-explorer/issues), [milestones](https://github.com/alexCoding42/dfir-log-explorer/milestones), [pull requests](https://github.com/alexCoding42/dfir-log-explorer/pulls) and [Project 4](https://github.com/users/alexCoding42/projects/4) (access required) for decisions and status. Each delivery requires human acceptance and explicit merge approval.
 
 ## Documentation
 
-| Area                 | References                                                                                                                                                                                                                        |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Design and operation | [Architecture](docs/architecture.md) · [Privacy](docs/privacy.md) · [Performance](docs/performance.md) · [Packaging and installation (historical filenames)](docs/ci/README.md) · [CI checks](.github/workflows/mvp-2.yml)        |
-| Interface history    | [UX audit](docs/ui-ux-audit.md) · [Redesign](docs/ui-ux-redesign.md) · [Compact workspace](docs/minimal-workspace.md) · [Statistics](docs/statistics-design.md)                                                                   |
-| Acceptance guides    | [Foundation](docs/mvp-0-acceptance.md) · [Cases](docs/mvp-1-acceptance.md) · [Security readers](docs/mvp-2-acceptance.md) · [Investigation](docs/delivery-3-acceptance.md) · [Profiles](docs/delivery-4-acceptance.md)            |
-| Validation records   | [Foundation and measurements](docs/validation.md) · [Cases](docs/mvp-1-validation.md) · [Security readers](docs/mvp-2-validation.md) · [Investigation](docs/delivery-3-validation.md) · [Profiles](docs/delivery-4-validation.md) |
+| Area                 | References                                                                                                                                                                                                                                                                                         |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Design and operation | [Architecture](docs/architecture.md) · [Privacy](docs/privacy.md) · [Performance](docs/performance.md) · [Packaging and installation (historical filenames)](docs/ci/README.md) · [CI checks](.github/workflows/mvp-2.yml)                                                                         |
+| Interface history    | [UX audit](docs/ui-ux-audit.md) · [Redesign](docs/ui-ux-redesign.md) · [Compact workspace](docs/minimal-workspace.md) · [Statistics](docs/statistics-design.md)                                                                                                                                    |
+| Acceptance guides    | [Foundation](docs/mvp-0-acceptance.md) · [Cases](docs/mvp-1-acceptance.md) · [Security readers](docs/mvp-2-acceptance.md) · [Investigation](docs/delivery-3-acceptance.md) · [Profiles](docs/delivery-4-acceptance.md) · [Volume, ingestion and exports](docs/delivery-5-acceptance.md)            |
+| Validation records   | [Foundation and measurements](docs/validation.md) · [Cases](docs/mvp-1-validation.md) · [Security readers](docs/mvp-2-validation.md) · [Investigation](docs/delivery-3-validation.md) · [Profiles](docs/delivery-4-validation.md) · [Volume, ingestion and exports](docs/delivery-5-validation.md) |
 
 ## Contributing and license
 

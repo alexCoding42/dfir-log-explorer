@@ -18,6 +18,8 @@ Saved `.dfir` cases retain raw evidence, normalized fields, original JSON fields
 
 A [named search](delivery-3-acceptance.md) stores its query text, filters and sort order in the case. [Local parsing profiles](delivery-4-acceptance.md) retain revision history, and each custom import keeps the complete definition it used. Treat those definitions as sensitive when sharing or backing up cases. There is no application encryption, secure erase, source removal or automatic recovery/migration of unknown schema versions.
 
+[Checkpoint imports and exports](delivery-5-acceptance.md) create additional local copies. Saved cases retain staged records until the import completes or the user discards it. Gzip decoding uses temporary disk space. Exports include source paths, metadata and extracted fields even when raw evidence is excluded. They use a temporary file in the destination directory before publication. Protect these files and any copies left by a crash.
+
 Technical startup errors contain no log payloads. The UI displays import errors locally. The application does not create diagnostic files containing events or automatically upload debugging output.
 
 Appearance preferences (Light/Dark/System, collapsed sidebar and visible columns) are stored in the local webview/browser storage. Source content, provenance, search terms and filters are not stored in these preferences. Copy actions write only the explicitly selected value or displayed raw line to the operating-system clipboard.
