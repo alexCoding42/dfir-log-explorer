@@ -287,13 +287,17 @@ pub(crate) fn statistics(
          count(*) FILTER (WHERE method IS NOT NULL), count(DISTINCT source_ip),
          count(*) FILTER (WHERE status BETWEEN 200 AND 299), count(*) FILTER (WHERE status BETWEEN 300 AND 399),
          count(*) FILTER (WHERE status BETWEEN 400 AND 499), count(*) FILTER (WHERE status BETWEEN 500 AND 599),
-         min(timestamp_ms), max(timestamp_ms) FROM events WHERE {predicate}"
+         min(timestamp_ms), max(timestamp_ms),
+         count(*) FILTER (WHERE source_ip IS NULL), count(*) FILTER (WHERE path IS NULL)
+         FROM events WHERE {predicate}"
     ), params_from_iter(values.iter()), |row| Ok((Statistics {
         total: row.get::<_, i64>(0)? as u64, parsed: row.get::<_, i64>(1)? as u64,
         partial: row.get::<_, i64>(2)? as u64, unparsed: row.get::<_, i64>(3)? as u64,
         warnings: row.get::<_, i64>(4)? as u64, missing_timestamp: row.get::<_, i64>(5)? as u64,
         total_requests: row.get::<_, i64>(6)? as u64, unique_ips: row.get::<_, i64>(7)? as u64,
         responses: [row.get::<_, i64>(8)? as u64, row.get::<_, i64>(9)? as u64, row.get::<_, i64>(10)? as u64, row.get::<_, i64>(11)? as u64],
+        missing_ip: row.get::<_, i64>(14)? as u64,
+        missing_path: row.get::<_, i64>(15)? as u64,
         ..Statistics::default()
     }, row.get::<_, Option<i64>>(12)?, row.get::<_, Option<i64>>(13)?)))?;
     if let (Some(min), Some(max)) = (min, max) {
@@ -310,7 +314,15 @@ pub(crate) fn statistics(
                 responses: [0; 4],
             })
             .collect();
-        let mut statement = connection.prepare(&format!(
+        // A single bucket covers the complete result only if every match is dated.
+        if count == 1 && stats.missing_timestamp == 0 {
+            let bucket = &mut stats.timeline[0];
+            bucket.parsed = stats.parsed;
+            bucket.partial = stats.partial;
+            bucket.unparsed = stats.unparsed;
+            bucket.responses = stats.responses;
+        } else {
+            let mut statement = connection.prepare(&format!(
             "SELECT CAST(floor((timestamp_ms - {min}) / {width}) AS BIGINT) AS bucket,
              count(*) FILTER (WHERE parse_status = 'parsed'), count(*) FILTER (WHERE parse_status = 'partial'),
              count(*) FILTER (WHERE parse_status = 'unparsed'), count(*) FILTER (WHERE status BETWEEN 200 AND 299),
@@ -318,32 +330,23 @@ pub(crate) fn statistics(
              count(*) FILTER (WHERE status BETWEEN 500 AND 599)
              FROM events WHERE {predicate} AND timestamp_ms IS NOT NULL GROUP BY bucket ORDER BY bucket"
         ))?;
-        let mut rows = statement.query(params_from_iter(values.iter()))?;
-        while let Some(row) = rows.next()? {
-            let index = row.get::<_, i64>(0)? as usize;
-            if let Some(bucket) = stats.timeline.get_mut(index) {
-                bucket.parsed = row.get::<_, i64>(1)? as u64;
-                bucket.partial = row.get::<_, i64>(2)? as u64;
-                bucket.unparsed = row.get::<_, i64>(3)? as u64;
-                bucket.responses = [
-                    row.get::<_, i64>(4)? as u64,
-                    row.get::<_, i64>(5)? as u64,
-                    row.get::<_, i64>(6)? as u64,
-                    row.get::<_, i64>(7)? as u64,
-                ];
+            let mut rows = statement.query(params_from_iter(values.iter()))?;
+            while let Some(row) = rows.next()? {
+                let index = row.get::<_, i64>(0)? as usize;
+                if let Some(bucket) = stats.timeline.get_mut(index) {
+                    bucket.parsed = row.get::<_, i64>(1)? as u64;
+                    bucket.partial = row.get::<_, i64>(2)? as u64;
+                    bucket.unparsed = row.get::<_, i64>(3)? as u64;
+                    bucket.responses = [
+                        row.get::<_, i64>(4)? as u64,
+                        row.get::<_, i64>(5)? as u64,
+                        row.get::<_, i64>(6)? as u64,
+                        row.get::<_, i64>(7)? as u64,
+                    ];
+                }
             }
         }
     }
-    stats.missing_ip = connection.query_row(
-        &format!("SELECT count(*) FROM events WHERE {predicate} AND source_ip IS NULL"),
-        params_from_iter(values.iter()),
-        |row| Ok(row.get::<_, i64>(0)? as u64),
-    )?;
-    stats.missing_path = connection.query_row(
-        &format!("SELECT count(*) FROM events WHERE {predicate} AND path IS NULL"),
-        params_from_iter(values.iter()),
-        |row| Ok(row.get::<_, i64>(0)? as u64),
-    )?;
     stats.top_ips = grouped(connection, predicate, values, "source_ip")?;
     stats.top_paths = grouped(connection, predicate, values, "path")?;
     stats.source_counts = grouped(connection, predicate, values, "source_id")?;

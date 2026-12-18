@@ -51,3 +51,11 @@ for identical validated queries and is invalidated on source publication.
 Uncached searches/deep offsets still scan; this is not a generalized indexing
 or throughput guarantee. Gzip and checkpoint ingestion have separate resource
 and integrity costs documented in the [acceptance contract](delivery-5-acceptance.md).
+
+## Delivery 6 query costs
+
+The first statistics query counts missing IPs and paths alongside the existing totals. A single time bucket can reuse those aggregates when every event has a timestamp. Mixed dated and undated results still use a separate timeline query.
+
+For sorted or filtered results, let `n` be the matching count, `o` the requested offset and `k` the number of rows remaining on that page, capped by its limit. An offset at or beyond `n` yields no rows. Otherwise, when `n - o - k < o`, the engine requests `k` rows from the opposite end at offset `n - o - k`. It reverses the sort direction, NULL placement and event-ID tie-breaker, then reverses the returned rows. This bounds the skipped prefix by the nearer end. The query still evaluates the predicate and pages near the middle can remain expensive. Exports retain the full forward query.
+
+See [Delivery 6](delivery-6.md) for the comparison protocol and limitations.

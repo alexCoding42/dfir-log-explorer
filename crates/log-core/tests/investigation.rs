@@ -410,3 +410,72 @@ fn reader_breakdown_includes_unrecognized_records_and_filters_them_exactly() {
     assert_eq!(selected.total, 1);
     assert_eq!(selected.rows[0].fields.parser, "unparsed");
 }
+
+#[test]
+fn filtered_tail_pages_match_full_order_including_ties_nulls_and_partial_pages() {
+    let engine = fixture();
+    for sort_by in [
+        SortField::LineNumber,
+        SortField::Status,
+        SortField::Timestamp,
+        SortField::SourceId,
+        SortField::Path,
+        SortField::SourceIp,
+    ] {
+        for descending in [false, true] {
+            let base = Query {
+                parser: Some(ParserMode::JsonLines),
+                sort_by,
+                descending,
+                limit: PAGE_SIZE,
+                ..query()
+            };
+            let full = engine.query(&base).unwrap();
+            assert_eq!(full.total, 5);
+            for offset in [1, 2, 3, 4, 5, i64::MAX as u64] {
+                let page = engine
+                    .query(&Query {
+                        offset,
+                        limit: 2,
+                        ..base.clone()
+                    })
+                    .unwrap();
+                let start = offset.min(full.total) as usize;
+                assert_eq!(
+                    serde_json::to_value(&page.rows).unwrap(),
+                    serde_json::to_value(&full.rows[start..(start + 2).min(full.rows.len())])
+                        .unwrap(),
+                    "{sort_by:?} descending={descending} offset={offset}"
+                );
+                assert_eq!(page.total, full.total);
+            }
+        }
+    }
+}
+
+#[test]
+fn single_bucket_uses_only_dated_matches_and_counts_missing_fields() {
+    let mut engine = Engine::new().unwrap();
+    import(
+        &mut engine,
+        br#"{"timestamp":"2026-10-19T10:00:00Z","status":200,"path":"/"}
+{"timestamp":"2026-10-19T10:00:00Z","status":401,"source_ip":"192.0.2.1"}
+{"status":500}
+"#,
+    );
+    for has_timestamp in [Some(true), None] {
+        let stats = engine
+            .query(&Query {
+                has_timestamp,
+                ..query()
+            })
+            .unwrap()
+            .statistics;
+        let missing = if has_timestamp.is_some() { 1 } else { 2 };
+        assert_eq!((stats.missing_ip, stats.missing_path), (missing, missing));
+        assert_eq!(stats.timeline.len(), 1);
+        let bucket = &stats.timeline[0];
+        assert_eq!(bucket.responses, [1, 0, 1, 0]);
+        assert_eq!(bucket.parsed + bucket.partial + bucket.unparsed, 2);
+    }
+}
