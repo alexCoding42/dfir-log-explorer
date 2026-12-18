@@ -10,14 +10,16 @@ The workflow uses synthetic data only and retains platform build artifacts for 1
 
 Rust dependency artifacts are cached after a successful job, per platform/toolchain to avoid recompiling the embedded C++ engine during subsequent MVP changes. Workspace sources are rebuilt and checked after changes.
 
-Open a successful workflow run and download `dfir-log-explorer-linux` or `dfir-log-explorer-windows` from its artifacts section. Extract the archive and follow the [MVP 2 acceptance guide](../mvp-2-acceptance.md). Files are staged in a single directory before upload, so the ZIP root contains only:
+Open a successful workflow run and download `dfir-log-explorer-linux` or `dfir-log-explorer-windows` from its artifacts section. Extract the archive and follow the [stabilization guide](../delivery-6.md). Files are staged in a single directory before upload, so the ZIP root contains only:
 
-- Linux: `DFIR Log Explorer_0.3.0_amd64.deb` and `dfir-log-explorer`.
-- Windows: `DFIR Log Explorer_0.3.0_x64-setup.exe`.
+- Linux: `DFIR Log Explorer_0.6.0_amd64.deb` and `dfir-log-explorer`.
+- Windows: `DFIR Log Explorer_0.6.0_x64-setup.exe`.
 
 Staging fails on missing/unexpected files or nested directories. Prefer installing the Linux `.deb`; GitHub artifact ZIPs do not retain executable permissions for the standalone Linux binary. Platform build success does not substitute for interactive Windows/Linux testing or an offline runtime audit.
 
-See [MVP 2 validation](../mvp-2-validation.md) for current checks and [MVP 0 validation](../validation.md) for the original measurements. Local Linux packages use the debug profile for native acceptance checks; workflow installers use the release profile.
+Match the workflow commit with the requested revision. Use the SHA-256 digest on the artifact record to verify the downloaded ZIP before extraction. Compute it with `sha256sum` on Linux or `Get-FileHash -Algorithm SHA256` in PowerShell. A matching archive digest verifies the downloaded bytes. Windows setup is unsigned.
+
+The active workflow also exercises the release executable through Windows UI Automation using [windows_desktop.ps1](../../tests/windows_desktop.ps1). The test launches a dedicated window, imports the bundled sample, searches for `POST /LOGIN`, checks for two matches and closes that window. Run it in Windows PowerShell with a fresh test profile.
 
 ## Windows user installation
 
