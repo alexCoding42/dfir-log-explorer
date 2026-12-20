@@ -845,7 +845,9 @@ impl Engine {
             }
         };
         let total = statistics.total;
-        let rows = if query.is_original_order() {
+        let rows = if query.offset >= total {
+            Vec::new()
+        } else if query.is_original_order() {
             let mut statement = self.connection()?.prepare(&format!(
                 "SELECT {LIST_COLUMNS} FROM events WHERE id > ? ORDER BY id LIMIT ?"
             ))?;
@@ -853,17 +855,37 @@ impl Engine {
                 .query_map(params![query.offset as i64, query.limit], event_row)?
                 .collect::<Result<Vec<_>, _>>()?
         } else {
-            let direction = if query.descending { "DESC" } else { "ASC" };
+            // Start at the nearer end so DuckDB need not retain a large skipped prefix.
+            // Invert the complete order, including NULLs and the ID tie-breaker.
+            let remaining = total - query.offset;
+            let limit = remaining.min(u64::from(query.limit));
+            let tail = remaining - limit;
+            let reverse = tail < query.offset;
+            let offset = if reverse { tail } else { query.offset };
+            let direction = if query.descending != reverse {
+                "DESC"
+            } else {
+                "ASC"
+            };
+            let tie = if reverse {
+                "FIRST, id DESC"
+            } else {
+                "LAST, id ASC"
+            };
             let mut statement = self.connection()?.prepare(&format!(
-                "SELECT {LIST_COLUMNS} FROM events WHERE {predicate} ORDER BY {} {direction} NULLS LAST, id ASC LIMIT ? OFFSET ?",
+                "SELECT {LIST_COLUMNS} FROM events WHERE {predicate} ORDER BY {} {direction} NULLS {tie} LIMIT ? OFFSET ?",
                 query.sort_by.sql()
             ))?;
             let mut page_values = values;
-            page_values.push(Value::BigInt(query.limit as i64));
-            page_values.push(Value::BigInt(query.offset as i64));
-            statement
+            page_values.push(Value::BigInt(limit as i64));
+            page_values.push(Value::BigInt(offset as i64));
+            let mut rows = statement
                 .query_map(params_from_iter(page_values.iter()), event_row)?
-                .collect::<Result<Vec<_>, _>>()?
+                .collect::<Result<Vec<_>, _>>()?;
+            if reverse {
+                rows.reverse();
+            }
+            rows
         };
         let page = QueryPage {
             statistics,

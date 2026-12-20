@@ -54,7 +54,7 @@ class WindowAttributes(c.Structure):
 x.XGetWindowAttributes.argtypes = [c.c_void_p, c.c_ulong, c.POINTER(WindowAttributes)]
 
 
-def dialogs(window=None):
+def dialogs(window=None, titles=("open", "save", "select")):
     window = window or x.XDefaultRootWindow(display)
     result = []
     name = c.c_char_p()
@@ -63,7 +63,7 @@ def dialogs(window=None):
         x.XFree(name)
         attributes = WindowAttributes()
         visible = x.XGetWindowAttributes(display, window, c.byref(attributes)) and attributes.map_state == 2
-        if visible and any(word in title.lower() for word in ("open", "save", "select")):
+        if visible and any(word in title.lower() for word in titles):
             result.append((window, title))
     root, parent = c.c_ulong(), c.c_ulong()
     children, count = c.POINTER(c.c_ulong)(), c.c_uint()
@@ -72,7 +72,7 @@ def dialogs(window=None):
         if children:
             x.XFree(children)
         for child in ids:
-            result.extend(dialogs(child))
+            result.extend(dialogs(child, titles))
     return result
 
 

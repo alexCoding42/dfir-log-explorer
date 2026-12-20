@@ -233,7 +233,7 @@ For local profiles, the owner chose the `date | level | message` layout, named c
 
 [Rust tests](crates/log-core/tests) cover malformed records, timestamps, byte retention, provenance, rollback, case compatibility and profile revisions. Vitest and [Playwright](tests/ui) exercise the synthetic preview. Native Linux scenarios also exercise Tauri commands, file dialogs and case reopening.
 
-The [Delivery 5 validation record](docs/delivery-5-validation.md) covers crash recovery, gzip integrity, export correctness and synthetic engine measurements at 100,000 and 1,000,000 events. Repeated page queries benefited from caching. Some uncached timings regressed. See [PR #28](https://github.com/alexCoding42/dfir-log-explorer/pull/28) for platform checks. Interactive Windows testing and a fresh native network audit remain outstanding.
+The [Delivery 5 validation record](docs/delivery-5-validation.md) covers crash recovery, gzip integrity, export correctness and synthetic engine measurements at 100,000 and 1,000,000 events. Repeated page queries benefited from caching. Some uncached timings regressed. See [PR #28](https://github.com/alexCoding42/dfir-log-explorer/pull/28) for platform checks. See the [stabilization guide](docs/delivery-6.md) for subsequent native checks and their limits.
 
 <details>
 <summary>Development checks and synthetic fixture generation</summary>
@@ -273,6 +273,7 @@ cargo run -p dfir-log-core --example export_demo --locked > src/demo-data.json
 
 - **Integrated** — `main` includes [exploration and saved searches](https://github.com/alexCoding42/dfir-log-explorer/pull/25) and [local parsing profiles](https://github.com/alexCoding42/dfir-log-explorer/pull/27) through Delivery 4.
 - **Delivery 5** — The owner accepted the [v0.6.0 scope](docs/delivery-5-acceptance.md) on December 17, 2026 and authorized integration after successful checks. See [PR #28](https://github.com/alexCoding42/dfir-log-explorer/pull/28) for the merge record and the [milestone](https://github.com/alexCoding42/dfir-log-explorer/milestone/4) for individual work items.
+- **Delivery 6** — [Stabilization checks](docs/delivery-6.md) cover large-case performance, native Linux socket activity, the Windows desktop and CI packages. Follow the [milestone](https://github.com/alexCoding42/dfir-log-explorer/milestone/6) for review status.
 - **Exploratory backlog** — [binary readers, event correlation and annotations](https://github.com/alexCoding42/dfir-log-explorer/milestone/5) have no committed delivery.
 
 The [roadmap](docs/roadmap.md) defines scope and acceptance gates. Its review notes are historical snapshots. Follow [issues](https://github.com/alexCoding42/dfir-log-explorer/issues), [milestones](https://github.com/alexCoding42/dfir-log-explorer/milestones), [pull requests](https://github.com/alexCoding42/dfir-log-explorer/pulls) and [Project 4](https://github.com/users/alexCoding42/projects/4) (access required) for decisions and status. Each delivery requires human acceptance and explicit merge approval.
