@@ -22,7 +22,8 @@ import { CaseBar, SourceFilters } from "./CaseBar";
 import { HelpDialog } from "./HelpDialog";
 import type { View } from "./workspace";
 import { DetailPanel } from "./DetailPanel";
-import { EventTable } from "./EventTable";
+import { EventTable, type EventTableHandle } from "./EventTable";
+import { InspectorDock } from "./InspectorDock";
 import { ParsingProfiles } from "./ParsingProfiles";
 import { SavedSearches } from "./SavedSearches";
 import {
@@ -147,6 +148,7 @@ export function App({ bridge }: { bridge: Bridge }) {
   const [descending, setDescending] = useState(false);
   const [offset, setOffset] = useState(0);
   const [detail, setDetail] = useState<EventDetail | null>(null);
+  const [inspectorHeight, setInspectorHeight] = useState(32);
   const [loading, setLoading] = useState(false);
   const [pageAvailable, setPageAvailable] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -165,6 +167,7 @@ export function App({ bridge }: { bridge: Bridge }) {
     (v): v is boolean => typeof v === "boolean",
   );
   const searchInput = useRef<HTMLInputElement>(null);
+  const eventTable = useRef<EventTableHandle>(null);
   const detailRequest = useRef(0);
   const importRunning = useRef(false);
   const disabled = busy || picking;
@@ -173,6 +176,11 @@ export function App({ bridge }: { bridge: Bridge }) {
     setDetail(null);
     setDetailLoading(false);
   }, []);
+  const selectedIndex = page.rows.findIndex((row) => row.id === detail?.id);
+  const dismissDetails = useCallback(() => {
+    closeDetails();
+    if (selectedIndex >= 0) eventTable.current?.focusRow(selectedIndex);
+  }, [closeDetails, selectedIndex]);
   const resetFilters = useCallback(() => {
     setSourceId(null);
     setReaderFilter(null);
@@ -422,14 +430,14 @@ export function App({ bridge }: { bridge: Bridge }) {
         event.preventDefault();
         if (!disabled) void beginImport();
       }
-      if (event.key === "Escape") {
-        closeDetails();
-        setHelp(false);
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        if (help) setHelp(false);
+        else dismissDetails();
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [beginImport, disabled, closeDetails]);
+  }, [beginImport, disabled, dismissDetails, help]);
   useEffect(() => {
     if (!help) return;
     const previous = document.activeElement as HTMLElement | null;
@@ -591,7 +599,6 @@ export function App({ bridge }: { bridge: Bridge }) {
       : 0;
   const rangeStart = page.total === 0 ? 0 : offset + 1;
   const rangeEnd = Math.min(offset + page.rows.length, page.total);
-  const selectedIndex = page.rows.findIndex((row) => row.id === detail?.id);
   const ThemeIcon =
     theme === "dark" ? Moon : theme === "system" ? Monitor : Sun;
   const themeControl = (
@@ -872,6 +879,7 @@ export function App({ bridge }: { bridge: Bridge }) {
                     onError={setError}
                   />
                   <EventTable
+                    ref={eventTable}
                     sources={caseInfo.sources}
                     rows={page.rows}
                     selectedId={detail?.id ?? null}
@@ -925,41 +933,46 @@ export function App({ bridge }: { bridge: Bridge }) {
                 </section>
               </div>
               {detail && (
-                <DetailPanel
-                  detail={detail}
-                  source={
-                    caseInfo.sources.find((s) => s.id === detail.sourceId) ??
-                    source
-                  }
-                  onJsonFilter={(filter) => {
-                    if (
-                      detail.parser === "evtx" &&
-                      filter.key === "evtx.provider"
-                    ) {
-                      drillDown("evtxProvider", filter.value);
-                    } else if (
-                      detail.parser === "evtx" &&
-                      filter.key === "evtx.eventId"
-                    ) {
-                      drillDown("evtxEventId", filter.value);
-                    } else {
-                      setJsonFilter(filter);
-                      setOffset(0);
+                <InspectorDock
+                  height={inspectorHeight}
+                  onResize={setInspectorHeight}
+                >
+                  <DetailPanel
+                    detail={detail}
+                    source={
+                      caseInfo.sources.find((s) => s.id === detail.sourceId) ??
+                      source
                     }
-                  }}
-                  onClose={closeDetails}
-                  onFilter={exactFilter}
-                  onParsingFilter={statusFilter}
-                  onNavigate={(direction) => {
-                    const row = page.rows[selectedIndex + direction];
-                    if (row) void selectEvent(row);
-                  }}
-                  hasPrevious={selectedIndex > 0}
-                  hasNext={
-                    selectedIndex >= 0 && selectedIndex < page.rows.length - 1
-                  }
-                  disabled={busy || loading || detailLoading}
-                />
+                    onJsonFilter={(filter) => {
+                      if (
+                        detail.parser === "evtx" &&
+                        filter.key === "evtx.provider"
+                      ) {
+                        drillDown("evtxProvider", filter.value);
+                      } else if (
+                        detail.parser === "evtx" &&
+                        filter.key === "evtx.eventId"
+                      ) {
+                        drillDown("evtxEventId", filter.value);
+                      } else {
+                        setJsonFilter(filter);
+                        setOffset(0);
+                      }
+                    }}
+                    onClose={dismissDetails}
+                    onFilter={exactFilter}
+                    onParsingFilter={statusFilter}
+                    onNavigate={(direction) => {
+                      const row = page.rows[selectedIndex + direction];
+                      if (row) void selectEvent(row);
+                    }}
+                    hasPrevious={selectedIndex > 0}
+                    hasNext={
+                      selectedIndex >= 0 && selectedIndex < page.rows.length - 1
+                    }
+                    disabled={busy || loading || detailLoading}
+                  />
+                </InspectorDock>
               )}
             </div>
           ) : (
