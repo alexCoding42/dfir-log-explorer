@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import {
   flexRender,
   getCoreRowModel,
@@ -48,7 +56,12 @@ const previousDefault = [
   "preview",
 ];
 
+export interface EventTableHandle {
+  focusRow: (index: number) => void;
+}
+
 interface Props {
+  ref?: Ref<EventTableHandle>;
   sources: SourceSummary[];
   rows: EventRow[];
   selectedId: number | null;
@@ -60,6 +73,7 @@ interface Props {
   onSort: (key: SortField) => void;
 }
 export function EventTable({
+  ref,
   sources,
   rows,
   selectedId,
@@ -191,15 +205,49 @@ export function EventTable({
     )
     .join(" ");
   const width = table.getTotalSize();
-  function focusRow(index: number) {
-    if (index < 0 || index >= rows.length) return;
-    virtualizer.scrollToIndex(index);
-    requestAnimationFrame(() =>
-      parent.current
-        ?.querySelector<HTMLElement>(`[data-index="${index}"]`)
-        ?.focus(),
-    );
-  }
+  const revealRow = useCallback(
+    (index: number, focus = false) => {
+      const scroll = parent.current;
+      if (!scroll || index < 0 || index >= rows.length) return;
+      function revealMountedRow() {
+        const row = scroll?.querySelector<HTMLElement>(
+          `[data-index="${index}"]`,
+        );
+        if (!scroll || !row) return false;
+        const bounds = row.getBoundingClientRect();
+        const viewport = scroll.getBoundingClientRect();
+        const header = scroll
+          .querySelector(".table-head")
+          ?.getBoundingClientRect();
+        const top = bounds.top - (header?.bottom ?? viewport.top);
+        const bottom = bounds.bottom - (viewport.top + scroll.clientHeight);
+        if (top < 0 || bottom > 0)
+          scroll.scrollBy({ top: top < 0 ? top : bottom });
+        if (focus) row.focus({ preventScroll: true });
+        return true;
+      }
+      if (!revealMountedRow()) {
+        virtualizer.scrollToIndex(index);
+        requestAnimationFrame(revealMountedRow);
+      }
+    },
+    [rows.length, virtualizer],
+  );
+  useImperativeHandle(
+    ref,
+    () => ({
+      focusRow: (index) => revealRow(index, true),
+    }),
+    [revealRow],
+  );
+  const selectedIndex = rows.findIndex((row) => row.id === selectedId);
+  useEffect(() => {
+    const scroll = parent.current;
+    if (!scroll || selectedIndex < 0) return;
+    const observer = new ResizeObserver(() => revealRow(selectedIndex));
+    observer.observe(scroll);
+    return () => observer.disconnect();
+  }, [revealRow, selectedIndex]);
   return (
     <>
       <div className="table-options">
@@ -345,7 +393,10 @@ export function EventTable({
                       }
                       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                         e.preventDefault();
-                        focusRow(item.index + (e.key === "ArrowDown" ? 1 : -1));
+                        revealRow(
+                          item.index + (e.key === "ArrowDown" ? 1 : -1),
+                          true,
+                        );
                       }
                     }}
                   >

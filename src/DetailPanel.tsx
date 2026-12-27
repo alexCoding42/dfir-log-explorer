@@ -132,12 +132,12 @@ export function DetailPanel({
   return (
     <aside
       className="detail-panel"
+      id="event-inspector"
       aria-label="Event details"
       aria-busy={disabled}
     >
       <div className="detail-heading">
-        <div>
-          <span className="eyebrow">EVENT INSPECTOR</span>
+        <div className="detail-identity">
           <h2>
             {isEvtx
               ? `EVTX record ${recordId}`
@@ -145,6 +145,18 @@ export function DetailPanel({
                 ? `Lines ${detail.lineNumber}–${detail.endLineNumber}`
                 : `Line ${detail.lineNumber}`}
           </h2>
+          <span className="detail-source" title={source.name}>
+            {source.name}
+          </span>
+        </div>
+        <div className="detail-meta">
+          <ParsingStatusBadge status={detail.parseStatus} />
+          <span className="parser-tag">
+            {detail.parser.replaceAll("_", " ")}
+          </span>
+          {!isEvtx && (
+            <span className="mono">Offset {detail.byteOffset} B</span>
+          )}
         </div>
         <div className="detail-navigation">
           <button
@@ -171,11 +183,6 @@ export function DetailPanel({
             <X size={18} />
           </button>
         </div>
-      </div>
-      <div className="detail-meta">
-        <ParsingStatusBadge status={detail.parseStatus} />
-        <span className="parser-tag">{detail.parser.replaceAll("_", " ")}</span>
-        {!isEvtx && <span className="mono">Offset {detail.byteOffset} B</span>}
       </div>
       <div
         className="inspector-tabs"

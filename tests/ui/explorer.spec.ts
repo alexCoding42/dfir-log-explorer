@@ -425,9 +425,85 @@ test("keyboard navigation and clipboard preserve complete selected raw content",
   await expect(inspector.getByText("Copied to clipboard.")).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(raw);
   await page.keyboard.press("Escape");
+  await expect(inspector).toHaveCount(0);
+  await expect(page.locator('.table-row[data-index="1"]')).toBeFocused();
   await page.getByRole("button", { name: "Statistics", exact: true }).click();
   await page.getByLabel("Timeline distribution").selectOption("http");
   await expect(page.locator(".chart-legend")).toContainText("2xx");
+});
+
+test("the bottom inspector keeps the full table width and the selected row visible when resized", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1000, height: 650 });
+  await loadSample(page);
+  const table = page.locator(".table-scroll");
+  const width = (await table.boundingBox())!.width;
+  const row = page.locator('.table-row[data-index="10"]');
+  await row.click();
+  const inspector = page.getByRole("complementary", { name: "Event details" });
+  await expect(
+    inspector.getByRole("heading", { name: "Line 11" }),
+  ).toBeVisible();
+  const initial = (await inspector.boundingBox())!;
+  const tableBounds = (await table.boundingBox())!;
+  expect(tableBounds.width).toBe(width);
+  expect(initial.y).toBeGreaterThan(tableBounds.y + tableBounds.height);
+  await expect(
+    inspector
+      .getByText("apache-mixed.log (synthetic sample)", { exact: true })
+      .first(),
+  ).toBeVisible();
+
+  const divider = page.getByRole("separator", {
+    name: "Resize event inspector",
+  });
+  await divider.focus();
+  await page.keyboard.press("ArrowUp");
+  await expect(divider).toHaveAttribute("aria-valuenow", "37");
+  expect((await inspector.boundingBox())!.height).toBeGreaterThan(
+    initial.height,
+  );
+  const handle = (await divider.boundingBox())!;
+  await page.mouse.move(
+    handle.x + handle.width / 2,
+    handle.y + handle.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.move(handle.x + handle.width / 2, handle.y - 100, {
+    steps: 5,
+  });
+  await page.mouse.up();
+  await expect(divider).toHaveAttribute("aria-valuenow", "55");
+  const expandedHeight = (await inspector.boundingBox())!.height;
+  await page.getByRole("button", { name: "Additional filters" }).click();
+  expect((await inspector.boundingBox())!.height).toBeLessThan(expandedHeight);
+  const footer = (await page.locator(".table-footer").boundingBox())!;
+  expect(footer.y + footer.height).toBeLessThan(
+    (await divider.boundingBox())!.y + 1,
+  );
+  await expect
+    .poll(() =>
+      row.evaluate((element) => {
+        const scroll = element.closest(".table-scroll")!;
+        const head = scroll
+          .querySelector(".table-head")!
+          .getBoundingClientRect();
+        const bounds = element.getBoundingClientRect();
+        return (
+          bounds.top >= head.bottom - 1 &&
+          bounds.bottom <=
+            scroll.getBoundingClientRect().top + scroll.clientHeight + 1
+        );
+      }),
+    )
+    .toBe(true);
+
+  await inspector.getByRole("tab", { name: "Raw Log" }).click();
+  await expect(inspector.locator(".raw-event")).toBeInViewport();
+  await inspector.getByRole("button", { name: "Close event details" }).click();
+  await expect(inspector).toHaveCount(0);
+  await expect(row).toBeFocused();
 });
 
 test("case controls, source provenance and timestamp filters are usable", async ({
