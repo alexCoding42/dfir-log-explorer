@@ -1,8 +1,10 @@
 import { test, expect, type Page } from "@playwright/test";
-async function sample(page: Page) {
+import { mockDesktop } from "./support/mock-desktop";
+async function loadFixture(page: Page) {
+  await mockDesktop(page);
   await page.goto("/");
   await page
-    .getByRole("button", { name: "Explore a synthetic sample" })
+    .getByRole("button", { name: "Import log file", exact: true })
     .click();
   await expect(page.getByText("1–13 of 13 events")).toBeVisible();
 }
@@ -13,7 +15,7 @@ async function statistics(page: Page) {
 test("nested timeline zoom, back and reset preserve non-time filters", async ({
   page,
 }) => {
-  await sample(page);
+  await loadFixture(page);
   await page.getByRole("textbox", { name: "Search logs" }).fill("GET");
   await expect(page.getByText("1–10 of 10 events")).toBeVisible();
   await statistics(page);
@@ -53,7 +55,7 @@ test("nested timeline zoom, back and reset preserve non-time filters", async ({
 test("statistics drill-down preserves the literal search and supports chained exact filters", async ({
   page,
 }) => {
-  await sample(page);
+  await loadFixture(page);
   await page.getByRole("textbox", { name: "Search logs" }).fill("POST");
   await expect(page.getByText("1–2 of 2 events")).toBeVisible();
   await statistics(page);
@@ -80,10 +82,10 @@ test("statistics drill-down preserves the literal search and supports chained ex
   await expect(page.getByText("1–2 of 2 events")).toBeVisible();
 });
 
-test("save, apply, update and explicitly delete a named query without browser persistence", async ({
+test("save, apply, update and explicitly delete a named query through the desktop bridge", async ({
   page,
 }) => {
-  await sample(page);
+  await loadFixture(page);
   await page.getByRole("textbox", { name: "Search logs" }).fill("POST");
   await expect(page.getByText("1–2 of 2 events")).toBeVisible();
   await page
@@ -136,7 +138,7 @@ test("save, apply, update and explicitly delete a named query without browser pe
 test("saved-search panel closes with Escape and restores keyboard focus", async ({
   page,
 }) => {
-  await sample(page);
+  await loadFixture(page);
   const trigger = page.getByRole("button", {
     name: "Saved searches",
     exact: true,

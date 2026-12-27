@@ -11,8 +11,9 @@ export const parsers: {
     mode: "auto",
     name: "Auto detect",
     description:
-      "Recognizes standalone Windows EVTX, access records and JSON objects. Unknown text lines remain searchable with Unparsed status.",
-    formats: "Windows EVTX · Apache / Nginx Combined · JSON Lines · raw text",
+      "Recognizes standalone Windows EVTX, Linux Audit headers, access records and JSON objects. Unknown text lines remain searchable with Unparsed status.",
+    formats:
+      "Windows EVTX · Linux Audit · Apache / Nginx Combined · JSON Lines · raw text",
   },
   {
     mode: "apache",
@@ -70,6 +71,13 @@ export const parsers: {
     description:
       "Reads standalone local Windows event logs. Shows decoded XML and the source record ID. Use a regular import.",
     formats: "Windows Event Log export (.evtx)",
+  },
+  {
+    mode: "auditd",
+    name: "Linux Audit (auditd)",
+    description:
+      "Groups records by node and audit event ID. The inspector retains every original line with its source line number and byte offset. Use a regular import.",
+    formats: "Local audit.log · plain text or gzip",
   },
   {
     mode: "text",

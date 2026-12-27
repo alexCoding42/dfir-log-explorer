@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
+import { mockDesktop } from "./support/mock-desktop";
 
-test("sample exploration searches raw content and shows the original event safely", async ({
+test("local log exploration searches raw content and shows the original event safely", async ({
   page,
 }) => {
   const outgoing: string[] = [];
@@ -8,14 +9,10 @@ test("sample exploration searches raw content and shows the original event safel
     if (!request.url().startsWith("http://127.0.0.1:1420/"))
       outgoing.push(request.url());
   });
+  await mockDesktop(page);
   await page.goto("/");
-  await expect(
-    page.getByText("Interface preview · synthetic data only.", {
-      exact: false,
-    }),
-  ).toBeVisible();
   await page
-    .getByRole("button", { name: "Explore a synthetic sample" })
+    .getByRole("button", { name: "Import log file", exact: true })
     .click();
   await expect(page.getByText("1–13 of 13 events")).toBeVisible();
   await page.getByRole("row").filter({ hasText: "<img src=" }).click();
@@ -58,9 +55,10 @@ test("sample exploration searches raw content and shows the original event safel
 test("cancellation returns to the empty session", async ({ page }) => {
   await page.clock.install();
   await page.clock.pauseAt(new Date());
+  await mockDesktop(page);
   await page.goto("/");
   await page
-    .getByRole("button", { name: "Explore a synthetic sample" })
+    .getByRole("button", { name: "Import log file", exact: true })
     .click();
   await page.getByRole("button", { name: "Cancel import" }).click();
   await page.clock.runFor(500);
@@ -72,7 +70,7 @@ test("cancellation returns to the empty session", async ({ page }) => {
   ).toBeVisible();
 });
 
-test("search is literal, empty results are explained, and browser imports are explicit", async ({
+test("the browser starts empty and explains local import requirements", async ({
   page,
 }) => {
   await page.goto("/");
@@ -82,8 +80,14 @@ test("search is literal, empty results are explained, and browser imports are ex
   await expect(page.getByRole("alert")).toContainText(
     "Open the desktop application",
   );
+  await expect(page.getByRole("table", { name: "Log events" })).toHaveCount(0);
+});
+
+test("search is literal and empty results are explained", async ({ page }) => {
+  await mockDesktop(page);
+  await page.goto("/");
   await page
-    .getByRole("button", { name: "Explore a synthetic sample" })
+    .getByRole("button", { name: "Import log file", exact: true })
     .click();
   await page.getByRole("textbox", { name: "Search logs" }).fill("' OR 1=1 --");
   await expect(page.getByText("No matching events")).toBeVisible();
@@ -100,10 +104,11 @@ test("search is literal, empty results are explained, and browser imports are ex
   });
 });
 
-async function loadSample(page: import("@playwright/test").Page) {
+async function loadFixture(page: import("@playwright/test").Page) {
+  await mockDesktop(page);
   await page.goto("/");
   await page
-    .getByRole("button", { name: "Explore a synthetic sample" })
+    .getByRole("button", { name: "Import log file", exact: true })
     .click();
   await expect(page.getByText("1–13 of 13 events")).toBeVisible();
 }
@@ -111,7 +116,7 @@ async function loadSample(page: import("@playwright/test").Page) {
 test("logs occupy the main viewport and secondary controls open on demand", async ({
   page,
 }) => {
-  await loadSample(page);
+  await loadFixture(page);
   await expect(page.locator(".app-layout")).toHaveClass(/sidebar-collapsed/);
   await expect(page.getByLabel("Source parsing statistics")).toHaveCount(0);
   await expect(page.getByLabel("Event timeline")).toHaveCount(0);
@@ -182,14 +187,14 @@ test("legacy default columns become compact while custom layouts survive", async
     (columns) => localStorage.setItem("dfir.columns", JSON.stringify(columns)),
     previous,
   );
-  await loadSample(page);
+  await loadFixture(page);
   await expect(page.getByRole("columnheader")).toHaveCount(4);
   const custom = ["lineNumber", "sourceIp", "preview"];
   await page.evaluate((columns) => {
     localStorage.removeItem("dfir.columns.v2");
     localStorage.setItem("dfir.columns", JSON.stringify(columns));
   }, custom);
-  await loadSample(page);
+  await loadFixture(page);
   await expect(page.getByRole("columnheader")).toHaveCount(3);
   await expect(
     page.getByRole("columnheader", { name: "Client IP" }),
@@ -198,14 +203,14 @@ test("legacy default columns become compact while custom layouts survive", async
     page.getByRole("columnheader", { name: "Timestamp / source offset" }),
   ).toHaveCount(0);
   await page.reload();
-  await loadSample(page);
+  await loadFixture(page);
   await expect(page.getByRole("columnheader")).toHaveCount(3);
 });
 
 test("parsing states retain raw evidence, independent warnings and real aggregates", async ({
   page,
 }) => {
-  await loadSample(page);
+  await loadFixture(page);
   await page.getByRole("button", { name: "Statistics", exact: true }).click();
   const summary = page.getByLabel("Source parsing statistics");
   await expect(summary).toContainText("11");
@@ -254,7 +259,7 @@ test("parsing states retain raw evidence, independent warnings and real aggregat
 test("field searches, exact filters, sorting, timeline and configurable columns work together", async ({
   page,
 }) => {
-  await loadSample(page);
+  await loadFixture(page);
   await page.getByRole("button", { name: "Additional filters" }).click();
   await page
     .getByRole("combobox", { name: "Search field", exact: true })
@@ -316,7 +321,7 @@ test("field searches, exact filters, sorting, timeline and configurable columns 
   await expect(page.getByText("1–1 of 1 events")).toBeVisible();
   await page.reload();
   await page
-    .getByRole("button", { name: "Explore a synthetic sample" })
+    .getByRole("button", { name: "Import log file", exact: true })
     .click();
   await expect(
     page.getByRole("columnheader", { name: "User-Agent", exact: true }),
@@ -328,6 +333,7 @@ test("themes, navigation, evidence, inspector closure and desktop dimensions", a
   page,
 }) => {
   await page.emulateMedia({ colorScheme: "dark" });
+  await mockDesktop(page);
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page
@@ -345,7 +351,7 @@ test("themes, navigation, evidence, inspector closure and desktop dimensions", a
     .getByRole("combobox", { name: "Theme preference" })
     .selectOption("light");
   await page
-    .getByRole("button", { name: "Explore a synthetic sample" })
+    .getByRole("button", { name: "Import log file", exact: true })
     .click();
   await expect(page.getByText("1–13 of 13 events")).toBeVisible();
   await page.getByRole("button", { name: "Evidence", exact: true }).click();
@@ -409,7 +415,7 @@ test("keyboard navigation and clipboard preserve complete selected raw content",
   context,
 }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await loadSample(page);
+  await loadFixture(page);
   await page.locator('.table-row[data-index="0"]').focus();
   await page.keyboard.press("ArrowDown");
   await expect(page.locator('.table-row[data-index="1"]')).toBeFocused();
@@ -436,7 +442,7 @@ test("the bottom inspector keeps the full table width and the selected row visib
   page,
 }) => {
   await page.setViewportSize({ width: 1000, height: 650 });
-  await loadSample(page);
+  await loadFixture(page);
   const table = page.locator(".table-scroll");
   const width = (await table.boundingBox())!.width;
   const row = page.locator('.table-row[data-index="10"]');
@@ -450,9 +456,7 @@ test("the bottom inspector keeps the full table width and the selected row visib
   expect(tableBounds.width).toBe(width);
   expect(initial.y).toBeGreaterThan(tableBounds.y + tableBounds.height);
   await expect(
-    inspector
-      .getByText("apache-mixed.log (synthetic sample)", { exact: true })
-      .first(),
+    inspector.getByText("apache-mixed.log", { exact: true }).first(),
   ).toBeVisible();
 
   const divider = page.getByRole("separator", {
@@ -509,7 +513,7 @@ test("the bottom inspector keeps the full table width and the selected row visib
 test("case controls, source provenance and timestamp filters are usable", async ({
   page,
 }) => {
-  await loadSample(page);
+  await loadFixture(page);
   await page.getByLabel("Parser format").selectOption("nginx");
   await page.getByLabel("Parser format").selectOption("json_lines");
   await page.getByLabel("Parser format").selectOption("auto");
@@ -519,7 +523,7 @@ test("case controls, source provenance and timestamp filters are usable", async 
   );
   await expect(page.getByLabel("Case management")).toContainText("1 sources");
   await page.getByRole("button", { name: "Save case as…" }).click();
-  await expect(page.getByRole("alert")).toContainText("desktop application");
+  await expect(page.getByText(/Case saved locally/)).toBeVisible();
   await page.getByRole("combobox", { name: "Source filter" }).selectOption("1");
   await page.getByRole("button", { name: "Additional filters" }).click();
   await page
@@ -554,7 +558,7 @@ test("case controls, source provenance and timestamp filters are usable", async 
 test("Statistics keeps the timeline readable at desktop sizes and in both themes", async ({
   page,
 }) => {
-  await loadSample(page);
+  await loadFixture(page);
   await page.getByRole("button", { name: "Statistics", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Statistics", exact: true }),
@@ -619,7 +623,7 @@ test("Statistics keeps the timeline readable at desktop sizes and in both themes
 test("timeline details support hover, keyboard selection and filtered empty states", async ({
   page,
 }) => {
-  await loadSample(page);
+  await loadFixture(page);
   await page.getByRole("button", { name: "Statistics", exact: true }).click();
   const first = page
     .getByRole("button", { name: "Filter interval", exact: false })
@@ -679,6 +683,7 @@ test("timeline details support hover, keyboard selection and filtered empty stat
 test("security readers expose explicit scope and combined attribute filters", async ({
   page,
 }) => {
+  await mockDesktop(page);
   await page.goto("/");
   const picker = page.getByRole("combobox", { name: "Parser format" });
   for (const reader of ["syslog", "iptables", "haproxy", "modsecurity"]) {
@@ -694,7 +699,7 @@ test("security readers expose explicit scope and combined attribute filters", as
   ).toBeVisible();
   await page.getByRole("button", { name: "Explore", exact: true }).click();
   await page
-    .getByRole("button", { name: "Explore a synthetic sample" })
+    .getByRole("button", { name: "Import log file", exact: true })
     .click();
   await page.getByRole("button", { name: "Additional filters" }).click();
   await page

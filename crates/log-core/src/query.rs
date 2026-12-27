@@ -179,6 +179,7 @@ impl Query {
                 ParserMode::Haproxy => "haproxy",
                 ParserMode::Modsecurity => "modsecurity",
                 ParserMode::Evtx => "evtx",
+                ParserMode::Auditd => "auditd",
                 ParserMode::Auto => unreachable!(),
             };
             clauses.push("parser = ?".into());

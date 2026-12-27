@@ -25,8 +25,8 @@ const desktopBridge: Bridge = {
       previous: previous && { id: previous.id, revision: previous.revision },
       definition,
     }),
-  previewProfile: (definition, sample) =>
-    invoke("preview_profile", { definition, sample }),
+  previewProfile: (definition, text) =>
+    invoke("preview_profile", { definition, text }),
   caseSummary: () => invoke("case_summary"),
   savedSearches: () => invoke("saved_searches"),
   putSavedSearch: (id, name, query) =>
@@ -46,11 +46,6 @@ const desktopBridge: Bridge = {
       onProgress,
     });
   },
-  importDemo: (handler) => {
-    const onProgress = new Channel<ImportProgress>();
-    onProgress.onmessage = handler;
-    return invoke<SourceSummary>("import_demo", { onProgress });
-  },
   cancelImport: () => invoke("cancel_import"),
   query: (query) => invoke("query_events", { query }),
   detail: (id) => invoke("event_detail", { id }),
@@ -58,8 +53,6 @@ const desktopBridge: Bridge = {
 
 export async function createBridge(): Promise<Bridge> {
   if (isTauri()) return desktopBridge;
-  // Browser mode is deliberately limited to bundled synthetic events. Actual
-  // sources can only be opened by the desktop's local Rust engine.
   const { previewBridge } = await import("./preview");
   return previewBridge;
 }

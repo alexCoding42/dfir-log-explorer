@@ -4,7 +4,6 @@ use dfir_log_core::{
     ProfileSelection, Query, QueryPage, SavedSearch, SourceSummary,
 };
 use std::{
-    io::Write,
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -82,20 +81,12 @@ async fn import_file(
         .map_err(|_| lock_error())?
         .clone()
         .ok_or_else(|| "Choose a source file first.".to_string())?;
-    start_import(state, Some(path), mode, profile, on_progress, false).await
-}
-
-#[tauri::command]
-async fn import_demo(
-    on_progress: Channel<ImportProgress>,
-    state: State<'_, AppState>,
-) -> Result<SourceSummary, String> {
-    start_import(state, None, ParserMode::Auto, None, on_progress, false).await
+    start_import(state, path, mode, profile, on_progress, false).await
 }
 
 async fn start_import(
     state: State<'_, AppState>,
-    path: Option<PathBuf>,
+    path: PathBuf,
     mode: ParserMode,
     profile: Option<ProfileSelection>,
     on_progress: Channel<ImportProgress>,
@@ -111,54 +102,25 @@ async fn start_import(
     let guard = BusyGuard(Arc::clone(&state.busy));
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = guard;
-        let is_demo = path.is_none();
-        let mut sample = None;
-        let source_path = match path {
-            Some(path) => path,
-            None => {
-                let mut file = tempfile::Builder::new()
-                    .prefix("synthetic-apache-")
-                    .suffix(".log")
-                    .tempfile()
-                    .map_err(|_| "Unable to create the local sample.".to_string())?;
-                file.write_all(include_bytes!("../../tests/fixtures/apache-mixed.log"))
-                    .map_err(|_| "Unable to write the local sample.".to_string())?;
-                let path = file.path().to_path_buf();
-                sample = Some(file);
-                path
-            }
-        };
         let mut locked = engine.lock().map_err(|_| lock_error())?;
         let engine = locked.as_mut().ok_or_else(lock_error)?;
-        let identity = if is_demo {
-            Some((
-                "apache-mixed.log (synthetic sample)",
-                "Bundled synthetic fixture",
-            ))
-        } else {
-            None
-        };
         let report = |progress| {
             if on_progress.send(progress).is_err() {
                 cancelled.store(true, Ordering::Relaxed);
             }
         };
-        let summary = if resumable {
-            engine.import_resumable(&source_path, mode, profile, &cancelled, report)
+        if resumable {
+            engine.import_resumable(&path, mode, profile, &cancelled, report)
         } else {
             match (mode, profile) {
                 (ParserMode::Custom, Some(profile)) => {
-                    engine.import_with_profile(&source_path, profile, &cancelled, report)
+                    engine.import_with_profile(&path, profile, &cancelled, report)
                 }
                 (ParserMode::Custom, None) | (_, Some(_)) => Err(EngineError::UnsupportedProfile),
-                (_, None) => {
-                    engine.import_with_identity(&source_path, mode, &cancelled, report, identity)
-                }
+                (_, None) => engine.import(&path, mode, &cancelled, report),
             }
         }
-        .map_err(|error| error.to_string())?;
-        drop(sample);
-        Ok(summary)
+        .map_err(|error| error.to_string())
     })
     .await
     .map_err(|_| lock_error())?
@@ -384,12 +346,12 @@ async fn put_parsing_profile(
 #[tauri::command]
 async fn preview_profile(
     definition: ProfileDefinition,
-    sample: String,
+    text: String,
     state: State<'_, AppState>,
 ) -> Result<Vec<ProfilePreviewRow>, String> {
     // Serializes preview with case changes/import and runs regex work off the UI thread.
     with_search_engine(state, true, move |_| {
-        dfir_log_core::preview_profile(&definition, &sample)
+        dfir_log_core::preview_profile(&definition, &text)
     })
     .await
 }
@@ -415,7 +377,7 @@ async fn import_resumable(
         .map_err(|_| lock_error())?
         .clone()
         .ok_or_else(|| "Choose the original source file first.".to_string())?;
-    start_import(state, Some(path), mode, profile, on_progress, true).await
+    start_import(state, path, mode, profile, on_progress, true).await
 }
 #[tauri::command]
 async fn export_results(
@@ -490,7 +452,6 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             pick_file,
             import_file,
-            import_demo,
             cancel_import,
             query_events,
             event_detail,

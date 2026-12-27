@@ -1,3 +1,4 @@
+mod auditd;
 pub mod engine;
 mod evtx;
 pub mod parser;

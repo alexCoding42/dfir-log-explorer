@@ -83,6 +83,7 @@ export function VolumeTools({
           enable resumable imports. Completed batches survive interruption;
           incomplete sources stay hidden.
         </p>
+        <p>Use a regular import for Linux Audit and Windows EVTX.</p>
         {pending && (
           <p role="status">
             Paused: {pending.path} · {pending.events.toLocaleString()} events

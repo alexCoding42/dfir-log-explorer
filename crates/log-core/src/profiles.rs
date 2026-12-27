@@ -158,15 +158,15 @@ impl CompiledProfile {
     }
 }
 
-/// Reject oversized previews rather than silently sampling/truncating evidence.
+/// Apply the same reader to the full input within the preview limits.
 pub fn preview_profile(
     definition: &ProfileDefinition,
-    sample: &str,
+    text: &str,
 ) -> Result<Vec<ProfilePreviewRow>, EngineError> {
-    if sample.len() > MAX_PREVIEW_BYTES {
+    if text.len() > MAX_PREVIEW_BYTES {
         return Err(EngineError::ProfilePreviewLimit);
     }
-    let lines: Vec<_> = sample.split_inclusive('\n').collect();
+    let lines: Vec<_> = text.split_inclusive('\n').collect();
     if lines.len() > MAX_PREVIEW_LINES {
         return Err(EngineError::ProfilePreviewLimit);
     }

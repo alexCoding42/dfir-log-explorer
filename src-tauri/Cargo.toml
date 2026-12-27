@@ -14,7 +14,6 @@ dfir-log-core = { path = "../crates/log-core" }
 serde = { version = "1", features = ["derive"] }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
-tempfile = "3"
 
 [features]
 default = ["custom-protocol"]

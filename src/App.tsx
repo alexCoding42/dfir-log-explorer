@@ -6,7 +6,6 @@ import {
   ChevronLeft,
   ChevronRight,
   FileText,
-  FlaskConical,
   FolderOpen,
   LoaderCircle,
   LockKeyhole,
@@ -286,9 +285,9 @@ export function App({ bridge }: { bridge: Bridge }) {
     picking,
   ]);
   const beginImport = useCallback(
-    async (demo = false, resumable = false) => {
+    async (resumable = false) => {
       if (importRunning.current) return;
-      if (!demo && !resumable && mode === "custom" && !profile) {
+      if (!resumable && mode === "custom" && !profile) {
         setError(
           "Select a saved profile revision in Parsers before importing.",
         );
@@ -298,28 +297,20 @@ export function App({ bridge }: { bridge: Bridge }) {
       setError(null);
       setNotice(null);
       try {
-        if (!demo) {
-          setPicking(true);
-          const name = await bridge.pickFile();
-          setPicking(false);
-          if (!name) return;
-          setImportName(name);
-        } else {
-          setImportName("apache-mixed.log · synthetic sample");
-        }
+        setPicking(true);
+        const name = await bridge.pickFile();
+        setPicking(false);
+        if (!name) return;
+        setImportName(name);
         closeDetails();
         setBusy(true);
         setProgress(null);
         setCancelling(false);
-        const summary = await (demo
-          ? bridge.importDemo(setProgress)
-          : (resumable && bridge.importResumable
-              ? bridge.importResumable
-              : bridge.importFile)(
-              mode,
-              setProgress,
-              mode === "custom" ? profile : null,
-            ));
+        const summary = await (
+          resumable && bridge.importResumable
+            ? bridge.importResumable
+            : bridge.importFile
+        )(mode, setProgress, mode === "custom" ? profile : null);
         setCaseInfo(await bridge.caseSummary());
         setView("Explore");
         resetFilters();
@@ -667,11 +658,8 @@ export function App({ bridge }: { bridge: Bridge }) {
         />
         {!bridge.isDesktop && (
           <div className="preview-banner">
-            <FlaskConical size={13} />
-            <span>
-              Interface preview · synthetic data only. Open the desktop app to
-              analyze your files.
-            </span>
+            <Monitor size={13} />
+            <span>Open the desktop app to import and analyze your files.</span>
           </div>
         )}
         {view !== "Explore" && view !== "Statistics" && (
@@ -682,7 +670,7 @@ export function App({ bridge }: { bridge: Bridge }) {
           info={caseInfo}
           query={currentQuery}
           disabled={disabled}
-          onStart={() => void beginImport(false, true)}
+          onStart={() => void beginImport(true)}
           onBusy={setPicking}
           onError={setError}
           onNotice={setNotice}
@@ -905,9 +893,7 @@ export function App({ bridge }: { bridge: Bridge }) {
                       <span className="query-time">
                         {detailLoading
                           ? "Loading event…"
-                          : bridge.isDesktop
-                            ? `${page.elapsedMs} ms`
-                            : "Synthetic preview"}
+                          : `${page.elapsedMs} ms`}
                       </span>
                       <span>Page {Math.floor(offset / PAGE_SIZE) + 1}</span>
                       <button
@@ -999,19 +985,10 @@ export function App({ bridge }: { bridge: Bridge }) {
                   Choose a log file
                   <ArrowRight size={15} />
                 </button>
-                <button
-                  className="sample-button"
-                  disabled={disabled}
-                  onClick={() => void beginImport(true)}
-                >
-                  <FlaskConical size={14} />
-                  Explore a synthetic sample
-                  <ArrowRight size={14} />
-                </button>
                 <div className="supported-formats">
                   Apache / Nginx <span>·</span> JSON Lines <span>·</span> Syslog
                   <span>·</span> Firewall / WAF <span>·</span> HAProxy{" "}
-                  <span>·</span> Windows EVTX
+                  <span>·</span> Windows EVTX <span>·</span> Linux Audit
                 </div>
                 <div className="empty-workflow">
                   <span>
