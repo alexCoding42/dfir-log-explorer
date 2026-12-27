@@ -4,7 +4,8 @@ fn main() {
         println!("cargo:rerun-if-changed=src/private_wal.cpp");
         cc::Build::new()
             .cpp(true)
-            .std("c++17")
+            // Match the standard used for the bundled DuckDB archive.
+            .std("c++11")
             .flag("-isystem")
             .flag(include)
             .file("src/private_wal.cpp")
