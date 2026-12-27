@@ -16,6 +16,7 @@ pub enum ParserMode {
     Haproxy,
     Modsecurity,
     Evtx,
+    Auditd,
     Text,
     Custom,
 }
@@ -80,6 +81,7 @@ pub fn parse_line(line: &str, mode: ParserMode) -> ParsedFields {
         ParserMode::Iptables => return crate::security_formats::iptables(line),
         ParserMode::Haproxy => return crate::security_formats::haproxy(line),
         ParserMode::Modsecurity => return crate::security_formats::modsecurity(line),
+        ParserMode::Auditd => return crate::auditd::fields(line.as_bytes(), Vec::new()),
         ParserMode::Evtx => {
             return ParsedFields {
                 parser: "evtx".into(),

@@ -6,7 +6,7 @@ No log content, metadata, source hashes, queries, usage events, or crash reports
 
 The Rust core disables DuckDB external file/network access and automatic extension installation/loading. It reads only selected local sources and case files through native dialogs and the engine. The packaged webview's CSP allows only application resources and local IPC.
 
-The browser preview is explicitly limited to a bundled synthetic fixture. It refuses local file imports and has no upload API. Browser network-request tests cover this preview; they do not prove native-process behavior on every platform.
+The browser shows an empty workspace and directs users to the desktop app for local file imports. It offers no upload API. Browser network-request tests cover the interface with test-only fixtures. Native-process coverage is recorded separately.
 
 ## Local artifacts
 

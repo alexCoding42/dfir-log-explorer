@@ -38,11 +38,16 @@ export function HelpDialog({ onClose }: { onClose: () => void }) {
           exit.
         </p>
         <p>
-          Select security readers explicitly. ModSecurity audit groups native
-          2.x A–Z transactions; the inspector shows source-line ranges and
-          reader attributes. Exact attribute filters are available from the
-          inspector or Filters. Multiline events are limited to 1 MiB; exceeding
-          the limit rolls back the complete import.
+          Select a reader when you know the source format. ModSecurity audit
+          groups native 2.x A–Z transactions; the inspector shows source-line
+          ranges and reader attributes. Exact attribute filters are available
+          from the inspector or Filters. Multiline events are limited to 1 MiB;
+          exceeding the limit rolls back the complete import.
+        </p>
+        <p>
+          Linux Audit groups records from one file, including interleaved lines.
+          Open the bottom inspector to see the original text, line numbers and
+          byte offsets. Use a regular import for Linux Audit and Windows EVTX.
         </p>
         <div className="shortcut-list">
           <span>

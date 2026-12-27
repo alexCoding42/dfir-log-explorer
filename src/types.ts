@@ -8,6 +8,7 @@ export type ParserMode =
   | "haproxy"
   | "modsecurity"
   | "evtx"
+  | "auditd"
   | "text"
   | "custom";
 export type ParseStatus = "parsed" | "partial" | "unparsed";
@@ -98,6 +99,7 @@ export interface EventDetail extends EventRow {
   raw: string;
   rawHex: string | null;
   decodedXml?: string;
+  rawLines?: { lineNumber: number; byteOffset: number; text: string }[];
 }
 export interface JsonFilter {
   key: string;
@@ -193,7 +195,7 @@ export interface Bridge {
   ): Promise<ProfileRevision>;
   previewProfile(
     definition: ProfileDefinition,
-    sample: string,
+    text: string,
   ): Promise<ProfilePreviewRow[]>;
   caseSummary(): Promise<CaseSummary>;
   savedSearches(): Promise<SavedSearch[]>;
@@ -213,7 +215,6 @@ export interface Bridge {
     progress: (value: ImportProgress) => void,
     profile?: ProfileSelection | null,
   ): Promise<SourceSummary>;
-  importDemo(progress: (value: ImportProgress) => void): Promise<SourceSummary>;
   cancelImport(): Promise<void>;
   query(query: Query): Promise<QueryPage>;
   detail(id: number): Promise<EventDetail>;

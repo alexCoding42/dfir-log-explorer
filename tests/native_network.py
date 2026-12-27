@@ -51,7 +51,8 @@ def exercise(directory):
     output = directory / "results.jsonl"
     raw = b"needle 1\r\nother\nneedle 2\n"
     source.write_bytes(gzip.compress(raw, mtime=0))
-    click("Explore a synthetic sample")
+    click("Import log file")
+    location(pathlib.Path(__file__).resolve().parent / "fixtures" / "apache-mixed.log")
     wait_for(lambda: find("All sources (1)"))
     click("Case actions")
     click("Save case as…")
@@ -65,7 +66,7 @@ def exercise(directory):
     click("Case actions")
     click("New case")
     time.sleep(0.5)
-    wait_for(lambda: find("Explore a synthetic sample"))
+    wait_for(lambda: find("Choose a log file"))
     click("Case actions")
     click("Open case…")
     location(case)

@@ -12,8 +12,6 @@ const initialDefinition: ProfileDefinition = {
   name: "Application log",
   pattern: String.raw`(?P<timestamp>[^|]+?) \| (?P<level>[A-Z]+) \| (?P<message>.*)`,
 };
-const initialSample =
-  "2026-11-11T12:00:00Z | INFO | Server ready\ninvalid-date | WARN | Clock needs review\nUnrecognized record\n";
 
 export function ParsingProfiles({
   bridge,
@@ -31,7 +29,7 @@ export function ParsingProfiles({
   const [profiles, setProfiles] = useState<ProfileRevision[]>([]);
   const [selected, setSelected] = useState<ProfileRevision | null>(null);
   const [draft, setDraft] = useState(initialDefinition);
-  const [sample, setSample] = useState(initialSample);
+  const [text, setText] = useState("");
   const [rows, setRows] = useState<ProfilePreviewRow[] | null>(null);
   const [working, setWorking] = useState(false);
   const [ready, setReady] = useState(false);
@@ -86,7 +84,7 @@ export function ParsingProfiles({
     setRows(null);
     try {
       if (action === "preview") {
-        setRows(await bridge.previewProfile(draft, sample));
+        setRows(await bridge.previewProfile(draft, text));
         setMessage("Preview complete. No evidence was imported.");
       } else {
         const result = await bridge.putParsingProfile(
@@ -111,12 +109,13 @@ export function ParsingProfiles({
     <section className="profile-workspace" aria-labelledby="profiles-heading">
       <h2 id="profiles-heading">Local parsing profiles</h2>
       <p>
-        Describe a single-line text format, check a sample, then select a saved
-        revision for import. Imported sources retain the exact definition used.
+        Describe a single-line text format, check your log lines, then select a
+        saved revision for import. Imported sources retain the exact definition
+        used.
       </p>
       <p className="view-note">
         {!bridge.isDesktop
-          ? "Custom profiles and preview require the desktop application. The browser preview uses bundled synthetic evidence only."
+          ? "Custom profiles and preview require the desktop application."
           : info.path
             ? "Profiles are stored in this case. Each save adds an immutable revision."
             : "Temporary case: save the case to retain your profiles and their history."}
@@ -274,13 +273,13 @@ export function ParsingProfiles({
         </div>
         <div className="profile-preview">
           <label>
-            Sample text
+            Log text
             <textarea
-              aria-label="Profile sample"
+              aria-label="Log text for profile preview"
               disabled={locked}
-              value={sample}
+              value={text}
               onChange={(e) => {
-                setSample(e.target.value);
+                setText(e.target.value);
                 setRows(null);
               }}
               rows={8}

@@ -53,7 +53,7 @@ def main():
         try:
             wait_for(lambda: script("return !!document.querySelector('.sample-button')"))
             profiles()
-            fill("Profile sample", sample)
+            fill("Log text for profile preview", sample)
             action("Preview profile")
             wait_for(lambda: script("return document.querySelector('[aria-label=\"Profile preview results\"]')?.textContent.includes('4 records · 2 Parsed · 1 Partial · 1 Unparsed')"))
             assert invoke("case_summary")["sources"] == []
@@ -107,7 +107,7 @@ def main():
             profiles()
             select("Parsing profile", "1")
             select("Profile revision", "1")
-            fill("Profile sample", sample)
+            fill("Log text for profile preview", sample)
             action("Preview profile")
             wait_for(lambda: script("return document.querySelectorAll('.profile-result').length===4"))
             screenshot = command("GET", root + "/screenshot")

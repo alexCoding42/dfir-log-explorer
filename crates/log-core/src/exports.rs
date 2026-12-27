@@ -79,6 +79,7 @@ impl Engine {
             } else {
                 object.remove("raw");
                 object.remove("rawHex");
+                object.remove("rawLines");
             }
             match format {
                 ExportFormat::JsonLines => {

@@ -53,7 +53,7 @@ pub enum EngineError {
     #[error("Profile storage limit: 50 profiles, 20 revisions per profile, 200 revisions per case and 16 KiB per definition.")]
     ProfileStorageLimit,
     #[error(
-        "Preview accepts at most 64 KiB of UTF-8 text and 100 physical lines. Shorten the sample."
+        "Preview accepts at most 64 KiB of UTF-8 text and 100 physical lines. Shorten the log text."
     )]
     ProfilePreviewLimit,
     #[error("Unable to read the selected file or local session storage.")]
@@ -78,6 +78,8 @@ pub enum EngineError {
     InvalidEvtx,
     #[error("EVTX requires an uncompressed file and a regular import without checkpoints.")]
     UnsupportedEvtxOptions,
+    #[error("Linux Audit records are grouped across the source. Use a regular import without checkpoints.")]
+    UnsupportedAuditdOptions,
     #[error("Decoded EVTX event XML exceeds 1 MiB. Import was not published.")]
     EvtxRecordTooLarge,
     #[error("Invalid query: use a 1–500 limit, nonnegative offset, values up to 4096 characters, and a valid increasing time range.")]
@@ -167,6 +169,16 @@ pub struct EventDetail {
     pub raw_hex: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decoded_xml: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raw_lines: Option<Vec<OriginalLine>>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OriginalLine {
+    pub line_number: u64,
+    pub byte_offset: u64,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -676,6 +688,17 @@ impl Engine {
         {
             return Err(EngineError::UnsupportedFormat);
         }
+        let mode =
+            if mode == ParserMode::Auto && existing.is_none() && crate::auditd::detected(signature)
+            {
+                ParserMode::Auditd
+            } else {
+                mode
+            };
+        let auditd = mode == ParserMode::Auditd;
+        if auditd && resumable {
+            return Err(EngineError::UnsupportedAuditdOptions);
+        }
         let mut has_attributes = false;
         let mut buffer = Vec::with_capacity(4096);
         let mut pending = None;
@@ -768,8 +791,6 @@ impl Engine {
         };
         self.connection()?.execute_batch("BEGIN TRANSACTION;")?;
         let result = (|| {
-            let mut appender = self.connection()?.appender(events_table)?;
-            let mut attributes = self.connection()?.appender(attributes_table)?;
             progress(ImportProgress {
                 bytes_read,
                 total_bytes,
@@ -777,31 +798,92 @@ impl Engine {
                 records_read: None,
                 elapsed_ms: 0,
             });
+            let connection = self.connection()?;
+            let mut audit_snapshot = None;
+            let mut audit_statement = if auditd {
+                let stage = crate::auditd::stage(
+                    connection,
+                    &mut reader,
+                    cancelled,
+                    &mut hash,
+                    |bytes_read, lines_read| {
+                        if last_progress.elapsed() >= Duration::from_millis(100) {
+                            progress(ImportProgress {
+                                bytes_read,
+                                total_bytes,
+                                lines_read,
+                                records_read: None,
+                                elapsed_ms: started.elapsed().as_millis() as u64,
+                            });
+                            last_progress = Instant::now();
+                        }
+                    },
+                )?;
+                bytes_read = stage.bytes;
+                lines = stage.lines;
+                audit_snapshot = Some(stage.input);
+                Some(connection.prepare(crate::auditd::GROUPED_RECORDS)?)
+            } else {
+                None
+            };
+            let mut audit_rows = audit_statement
+                .as_mut()
+                .map(|statement| statement.query([]))
+                .transpose()?;
+            let mut next_audit_position = audit_rows
+                .as_mut()
+                .map(crate::auditd::next_position)
+                .transpose()?
+                .flatten();
+            let mut audit_cursor = 0;
+            let mut appender = connection.appender(events_table)?;
+            let mut attributes = connection.appender(attributes_table)?;
             loop {
                 if cancelled.load(Ordering::Relaxed) {
                     return Err(EngineError::Cancelled);
                 }
-                crate::records::read_record(
-                    &mut reader,
-                    mode,
-                    &mut buffer,
-                    &mut pending,
-                    cancelled,
-                )?;
-                let size = buffer.len();
-                if size == 0 {
-                    break;
-                }
-                let first_line = lines + 1;
-                lines += crate::records::physical_lines(&buffer);
+                let (first_line, byte_offset, audit_locations) =
+                    if let (Some(rows), Some(snapshot)) = (&mut audit_rows, &mut audit_snapshot) {
+                        let Some(locations) = crate::auditd::read_group(
+                            snapshot,
+                            &mut audit_cursor,
+                            &mut buffer,
+                            rows,
+                            &mut next_audit_position,
+                            cancelled,
+                        )?
+                        else {
+                            break;
+                        };
+                        (
+                            locations[0].line_number,
+                            locations[0].byte_offset,
+                            Some(locations),
+                        )
+                    } else {
+                        crate::records::read_record(
+                            &mut reader,
+                            mode,
+                            &mut buffer,
+                            &mut pending,
+                            cancelled,
+                        )?;
+                        if buffer.is_empty() {
+                            break;
+                        }
+                        let first_line = lines + 1;
+                        lines += crate::records::physical_lines(&buffer);
+                        hash.update(&buffer);
+                        (first_line, bytes_read, None)
+                    };
                 events += 1;
-                hash.update(&buffer);
                 let display_bytes = buffer.strip_suffix(b"\n").unwrap_or(&buffer);
                 let display_bytes = display_bytes.strip_suffix(b"\r").unwrap_or(display_bytes);
                 let message = String::from_utf8_lossy(display_bytes);
-                let mut fields = match &compiled {
-                    Some(profile) => profile.parse(&message),
-                    None => parse_line(&message, mode),
+                let mut fields = match (audit_locations, &compiled) {
+                    (Some(locations), _) => crate::auditd::fields(&buffer, locations),
+                    (None, Some(profile)) => profile.parse(&message),
+                    (None, None) => parse_line(&message, mode),
                 };
                 if std::str::from_utf8(display_bytes).is_err() {
                     let warning = "Invalid UTF-8; display uses replacement characters. Original bytes are preserved.";
@@ -824,7 +906,7 @@ impl Engine {
                 appender.append_row(params![
                     first_id + events as i64,
                     first_line as i64,
-                    bytes_read as i64,
+                    byte_offset as i64,
                     buffer.as_slice(),
                     message.as_ref(),
                     fields.parser,
@@ -843,7 +925,9 @@ impl Engine {
                     source_id,
                     json_fields,
                 ])?;
-                bytes_read += size as u64;
+                if !auditd {
+                    bytes_read += buffer.len() as u64;
+                }
                 if resumable && events.is_multiple_of(crate::CHECKPOINT_EVENTS) {
                     appender.flush()?;
                     drop(appender);
@@ -886,6 +970,17 @@ impl Engine {
             drop(appender);
             attributes.flush()?;
             drop(attributes);
+            drop(audit_rows);
+            drop(audit_statement);
+            if auditd {
+                connection.execute_batch("DROP TABLE audit_records;")?;
+                reader.seek(SeekFrom::Start(0))?;
+                if crate::compression::digest_reader(&mut reader, cancelled)?
+                    != format!("{:x}", hash.clone().finalize())
+                {
+                    return Err(EngineError::SourceChanged);
+                }
+            }
             if cancelled.load(Ordering::Relaxed) {
                 return Err(EngineError::Cancelled);
             }
@@ -1091,22 +1186,54 @@ impl Engine {
 }
 
 pub(crate) fn event_detail(row: &duckdb::Row<'_>, raw_bytes: &[u8]) -> duckdb::Result<EventDetail> {
-    let event = event_row(row)?;
+    let mut event = event_row(row)?;
     let message = row.get(19)?;
     let (raw, decoded_xml) = if event.fields.parser == "evtx" {
         (String::new(), Some(message))
     } else {
         (message, None)
     };
+    let raw_lines: Option<Vec<OriginalLine>> = if event.fields.parser == "auditd" {
+        event
+            .fields
+            .json_fields
+            .as_mut()
+            .and_then(|attributes| attributes.remove(crate::auditd::LOCATIONS))
+            .and_then(|value| serde_json::from_value::<Vec<crate::auditd::Location>>(value).ok())
+            .map(|locations| {
+                locations
+                    .into_iter()
+                    .zip(raw_bytes.split_inclusive(|&byte| byte == b'\n'))
+                    .map(|(location, line)| {
+                        let line = line.strip_suffix(b"\n").unwrap_or(line);
+                        let line = line.strip_suffix(b"\r").unwrap_or(line);
+                        OriginalLine {
+                            line_number: location.line_number,
+                            byte_offset: location.byte_offset,
+                            text: String::from_utf8_lossy(line).into_owned(),
+                        }
+                    })
+                    .collect()
+            })
+    } else {
+        None
+    };
+    let end_line_number = raw_lines
+        .as_ref()
+        .and_then(|lines| lines.last())
+        .map_or_else(
+            || event.line_number + crate::records::physical_lines(raw_bytes).saturating_sub(1),
+            |line| line.line_number,
+        );
     Ok(EventDetail {
-        end_line_number: event.line_number
-            + crate::records::physical_lines(raw_bytes).saturating_sub(1),
+        end_line_number,
         event,
         raw,
         raw_hex: std::str::from_utf8(raw_bytes)
             .err()
             .map(|_| raw_bytes.iter().map(|byte| format!("{byte:02x}")).collect()),
         decoded_xml,
+        raw_lines,
     })
 }
 

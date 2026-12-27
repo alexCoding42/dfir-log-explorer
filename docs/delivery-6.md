@@ -43,7 +43,7 @@ xvfb-run -a -s "-screen 0 1600x1050x24" dbus-run-session -- \
 python3 tests/native_network.py /absolute/path/to/dfir-log-explorer
 ```
 
-The test drives the desktop through AT-SPI and native dialogs. It loads the bundled sample, saves a case, imports a gzip file, reopens the case, searches for `needle` and checks two exported JSON Lines records and their decoded hash. It traces only the launched application and descendants. It requires local socket activity as a coverage check and flags IPv4 or IPv6 socket attempts even if they fail. Only counts by syscall and address family are reported. Do not attach raw traces.
+The test drives the desktop through AT-SPI and native dialogs. It opens the Apache test fixture through the native file chooser, saves a case, imports a gzip file, reopens the case, searches for `needle` and checks two exported JSON Lines records and their decoded hash. It traces only the launched application and descendants. It requires local socket activity as a coverage check and flags IPv4 or IPv6 socket attempts even if they fail. Only counts by syscall and address family are reported. Do not attach raw traces.
 
 The [reference build](https://github.com/alexCoding42/dfir-log-explorer/actions/runs/50142083640) showed Unix-domain and kernel netlink activity, with no IPv4 or IPv6 calls observed on this path. Repeat on the candidate and record results in #31. This test covers selected syscalls through the end of the exercise. It cannot rule out indirect requests by independent services, untested paths, other platforms or traffic outside the observation window.
 

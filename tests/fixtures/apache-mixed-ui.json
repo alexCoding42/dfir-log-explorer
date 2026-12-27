@@ -290,15 +290,16 @@
   "summary": {
     "elapsedMs": 0,
     "id": 1,
-    "name": "apache-mixed.log (synthetic sample)",
+    "name": "apache-mixed.log",
     "parsedEvents": 11,
     "parserMode": "auto",
     "partialEvents": 1,
-    "provenance": "Bundled synthetic fixture",
+    "provenance": "/fixtures/apache-mixed.log",
     "sha256": "bbfe29dafbdfee93556257371e06e6b933535fa26428d4121cb0e193e779824e",
     "textEvents": 1,
     "totalBytes": 1365,
     "totalEvents": 13,
+    "totalLines": 13,
     "unparsedEvents": 1,
     "warningEvents": 1
   }

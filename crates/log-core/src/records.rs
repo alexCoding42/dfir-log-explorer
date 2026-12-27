@@ -51,7 +51,10 @@ pub(crate) fn read_record(
         }
     }
 }
-fn read_line(reader: &mut impl BufRead, buffer: &mut Vec<u8>) -> Result<(), EngineError> {
+pub(crate) fn read_line(
+    reader: &mut impl BufRead,
+    buffer: &mut Vec<u8>,
+) -> Result<(), EngineError> {
     let size = reader
         .take((MAX_LINE_BYTES + 1) as u64)
         .read_until(b'\n', buffer)?;

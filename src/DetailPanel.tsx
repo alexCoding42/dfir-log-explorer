@@ -25,6 +25,11 @@ const windowsAttributeLabels: Record<string, string> = {
   "evtx.channel": "Channel",
   "evtx.computer": "Computer",
 };
+const auditAttributeLabels: Record<string, string> = {
+  "audit.id": "Audit event ID",
+  "audit.node": "Node",
+  "audit.recordTypes": "Record types",
+};
 export function DetailPanel({
   detail,
   source,
@@ -48,12 +53,14 @@ export function DetailPanel({
   hasNext: boolean;
   disabled: boolean;
 }) {
-  const [tab, setTab] = useState<Tab>("Details");
-  const [message, setMessage] = useState("");
   const isEvtx = detail.parser === "evtx";
+  const isAudit = detail.parser === "auditd";
+  const [tab, setTab] = useState<Tab>(isAudit ? "Raw Log" : "Details");
+  const [message, setMessage] = useState("");
   const recordId = String(
     detail.jsonFields?.["evtx.recordId"] ?? "Unavailable",
   );
+  const auditId = detail.jsonFields?.["audit.id"];
   const evidence = detail.decodedXml ?? detail.raw;
   const attributes = isEvtx
     ? Object.keys(windowsAttributeLabels).map((key): [string, unknown] => [
@@ -71,7 +78,8 @@ export function DetailPanel({
   }[] = [
     {
       key: "timestamp",
-      label: isEvtx ? "Event timestamp" : "Timestamp / source offset",
+      label:
+        isEvtx || isAudit ? "Event timestamp" : "Timestamp / source offset",
       value: detail.timestamp,
     },
     { key: "sourceIp", label: "Client IP / host", value: detail.sourceIp },
@@ -87,9 +95,10 @@ export function DetailPanel({
     { key: "referrer", label: "Referer", value: detail.referrer },
     { key: "userAgent", label: "User-Agent", value: detail.userAgent },
   ];
-  const visibleFields = isEvtx
-    ? fields.filter((field) => field.key === "timestamp")
-    : fields;
+  const visibleFields =
+    isEvtx || isAudit
+      ? fields.filter((field) => field.key === "timestamp")
+      : fields;
   const available = visibleFields.filter((f) => f.value !== null);
   async function copy(value: string) {
     try {
@@ -106,17 +115,44 @@ export function DetailPanel({
       <div className="raw-heading">
         <strong>
           <FileText size={14} />
-          {isEvtx ? "Decoded event XML" : "Original log event"}
+          {isEvtx
+            ? "Decoded event XML"
+            : isAudit
+              ? "Original audit lines"
+              : "Original log event"}
         </strong>
         <button className="text-button" onClick={() => void copy(evidence)}>
           <Copy size={13} />
           {isEvtx ? "Copy XML" : "Copy raw log"}
         </button>
       </div>
-      <pre className="raw-event" tabIndex={0}>
-        {evidence}
-      </pre>
-      {!isEvtx && detail.raw === "" && (
+      {detail.rawLines ? (
+        <>
+          <p className="raw-source" title={source.provenance}>
+            {source.provenance}
+          </p>
+          <ol
+            className="raw-lines"
+            role="list"
+            aria-label="Original Linux Audit lines"
+            tabIndex={0}
+          >
+            {detail.rawLines.map((line) => (
+              <li key={line.lineNumber}>
+                <span className="mono">
+                  Line {line.lineNumber} · byte offset {line.byteOffset}
+                </span>
+                <pre className="raw-event">{line.text || " "}</pre>
+              </li>
+            ))}
+          </ol>
+        </>
+      ) : (
+        <pre className="raw-event" tabIndex={0}>
+          {evidence}
+        </pre>
+      )}
+      {!isEvtx && !isAudit && detail.raw === "" && (
         <p className="muted">Empty source line.</p>
       )}
       {detail.rawHex && (
@@ -141,9 +177,12 @@ export function DetailPanel({
           <h2>
             {isEvtx
               ? `EVTX record ${recordId}`
-              : detail.endLineNumber && detail.endLineNumber > detail.lineNumber
-                ? `Lines ${detail.lineNumber}–${detail.endLineNumber}`
-                : `Line ${detail.lineNumber}`}
+              : isAudit && auditId
+                ? `Audit event ${auditId}`
+                : detail.endLineNumber &&
+                    detail.endLineNumber > detail.lineNumber
+                  ? `Lines ${detail.lineNumber}–${detail.endLineNumber}`
+                  : `Line ${detail.lineNumber}`}
           </h2>
           <span className="detail-source" title={source.name}>
             {source.name}
@@ -154,7 +193,13 @@ export function DetailPanel({
           <span className="parser-tag">
             {detail.parser.replaceAll("_", " ")}
           </span>
-          {!isEvtx && (
+          {isAudit && detail.rawLines && (
+            <span>
+              {detail.rawLines.length} source{" "}
+              {detail.rawLines.length === 1 ? "line" : "lines"}
+            </span>
+          )}
+          {!isEvtx && !isAudit && (
             <span className="mono">Offset {detail.byteOffset} B</span>
           )}
         </div>
@@ -282,13 +327,16 @@ export function DetailPanel({
                 <h3>
                   {isEvtx
                     ? "Windows event fields"
-                    : "Reader attributes / JSON fields"}
+                    : isAudit
+                      ? "Linux Audit fields"
+                      : "Reader attributes / JSON fields"}
                 </h3>
                 <dl className="field-list">
                   {attributes.map(([key, value]) => {
                     const label = isEvtx
                       ? (windowsAttributeLabels[key] ?? key)
-                      : key;
+                      : ((isAudit ? auditAttributeLabels[key] : undefined) ??
+                        key);
                     const scalar =
                       typeof value === "string" ||
                       typeof value === "number" ||
@@ -370,7 +418,9 @@ export function DetailPanel({
             <p className="detail-note">
               {isEvtx
                 ? "Events without a usable Windows timestamp remain searchable."
-                : "Missing optional fields do not indicate a parsing failure. Parsing quality and HTTP response codes are independent."}
+                : isAudit
+                  ? "Records are grouped by their audit event ID and node within this file."
+                  : "Missing optional fields do not indicate a parsing failure. Parsing quality and HTTP response codes are independent."}
             </p>
             <button
               className="secondary-button"
@@ -408,6 +458,11 @@ export function DetailPanel({
                 examine the binary evidence.
               </small>
             </>
+          ) : isAudit ? (
+            <small>
+              Each original line above has a one-based line number and a
+              zero-based byte offset.
+            </small>
           ) : (
             <>
               <span>

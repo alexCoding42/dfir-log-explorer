@@ -130,7 +130,7 @@ export function SavedSearches({
               ? info.path
                 ? "Stored in this case."
                 : "Temporary case: save the case to retain these searches."
-              : "Synthetic preview: searches stay in memory until this page closes."}
+              : "Open the desktop application to save searches."}
           </p>
           <label>
             Find a saved search

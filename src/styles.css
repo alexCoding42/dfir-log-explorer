@@ -1557,6 +1557,32 @@ kbd {
 .raw-heading .text-button {
   font-size: 9px;
 }
+.raw-source {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.raw-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.raw-lines li {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 11rem minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--background);
+}
+.raw-lines li > span {
+  color: var(--muted);
+  font-size: 10px;
+}
 .raw-event {
   font: 11px/1.75 var(--font-mono);
   white-space: pre-wrap;
@@ -1568,6 +1594,12 @@ kbd {
   border-radius: var(--radius);
   user-select: text;
   min-height: 45px;
+}
+.raw-lines .raw-event {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-height: 0;
 }
 .hex {
   font-size: 10px;
@@ -1641,18 +1673,6 @@ kbd {
 .empty-state > .primary-button {
   padding: 9px 18px;
   font-size: 12px;
-}
-.sample-button {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-top: 14px;
-  font-size: 11px;
-  color: var(--accent);
-  padding: 5px;
-}
-.sample-button:hover {
-  text-decoration: underline;
 }
 .supported-formats {
   display: flex;
@@ -2628,12 +2648,12 @@ kbd {
 }
 
 .volume-tools {
-  margin: 8px 24px;
+  margin: 0 24px;
   font-size: 0.85rem;
 }
 .volume-tools summary {
   cursor: pointer;
-  padding: 8px 0;
+  padding: 6px 0;
 }
 .volume-tools p {
   max-width: 85ch;

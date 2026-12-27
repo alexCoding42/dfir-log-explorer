@@ -19,7 +19,7 @@ Staging fails on missing/unexpected files or nested directories. Prefer installi
 
 Match the workflow commit with the requested revision. Use the SHA-256 digest on the artifact record to verify the downloaded ZIP before extraction. Compute it with `sha256sum` on Linux or `Get-FileHash -Algorithm SHA256` in PowerShell. A matching archive digest verifies the downloaded bytes. Windows setup is unsigned.
 
-The active workflow also exercises the release executable through Windows UI Automation using [windows_desktop.ps1](../../tests/windows_desktop.ps1). The test launches a dedicated window, imports the bundled sample, searches for `POST /LOGIN`, checks for two matches and closes that window. Run it in Windows PowerShell with a fresh test profile.
+The active workflow also exercises the release executable through Windows UI Automation using [windows_desktop.ps1](../../tests/windows_desktop.ps1). The test launches a dedicated window, imports the Apache test file through the native file chooser, searches for `POST /LOGIN`, checks for two matches and closes that window. Run it in Windows PowerShell with a fresh test profile.
 
 ## Windows user installation
 

@@ -60,7 +60,7 @@ npm ci
 npm run dev
 ```
 
-Open `http://127.0.0.1:1420` and choose **Explore a synthetic sample**. The browser uses bundled data and keeps searches in memory. **File imports, persistent cases, custom parsing and exports require the desktop app.**
+Open `http://127.0.0.1:1420` to view the empty workspace. File imports, saved cases, custom parsing and exports require the desktop app.
 
 ### Build from source
 
@@ -83,12 +83,10 @@ Launch the desktop app with `npm run desktop:dev`. To build an installer on its 
 
 ### First investigation
 
-1. Open the desktop app. Choose **Nginx Access** and **Import log file** to load the synthetic fixture [nginx-access.log](tests/fixtures/nginx-access.log). Switch to **Apache Common / Combined** and import [apache-mixed.log](tests/fixtures/apache-mixed.log).
-2. Keep **All sources** selected. Expect 17 events, including two Partial and two Unparsed. Use **Columns** to show client IP, method and HTTP status.
-3. Search for `POST /login`. All three matches returned 401. Use **Saved searches → Save as new** after entering a name.
-4. Clear the search. Filter by **Partial** and select Apache line 12. Compare **Details**, **Raw Log** and **Parse Diagnostics**. The request has a valid response code but no usable date.
-5. Clear the status filter. Open **Statistics**, select a path or zoom into an interval, then return to the matching logs.
-6. Choose **Case → Save case as…**. Later successful imports persist automatically. Use **Case → Open case…** to resume and apply the named search.
+1. In the desktop app, choose **Import log file** and open a local source. Use **Auto detect** or choose the matching reader.
+2. Search for a value in your logs. Open a row to inspect the event and its source in the lower panel. Use **Columns** to show fields you need.
+3. Open **Statistics** to review the matching time range and source counts. Return to the logs to inspect a particular event.
+4. Save the case from **Case actions**. Later successful imports persist automatically. Use **Open case…** to resume the investigation.
 
 ### Resume an import or export findings
 
@@ -112,7 +110,7 @@ Native Linux v0.5.0 with synthetic data. The inspector and timeline use the bund
 
 ## Supported log formats
 
-**Auto detect** recognizes standalone Windows EVTX files, Apache-compatible access records and JSON objects. Unknown text lines remain searchable as Unparsed. Apache and Nginx layouts overlap, so the match alone cannot identify the server.
+**Auto detect** recognizes standalone Windows EVTX files, Linux Audit headers, Apache-compatible access records and JSON objects. Unknown text lines remain searchable as Unparsed. Apache and Nginx layouts overlap, so the match alone cannot identify the server.
 
 | Reader               | Selection                      | Supported layout and limits                                                                                                                                                               |
 | -------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -125,6 +123,7 @@ Native Linux v0.5.0 with synthetic data. The inspector and timeline use the bund
 | HAProxy HTTP         | Explicit                       | Standard `option httplog`, optional captured headers and supported Syslog wrappers. Offset-free request times stay undated.                                                               |
 | ModSecurity audit    | Explicit                       | Native 2.x serial transactions from A through matching Z. No JSON audit, concurrent directories or arbitrary multiline grouping.                                                          |
 | Windows EVTX         | Auto or explicit               | Standalone Windows Event Log exports. Use regular import. The inspector shows the record ID, Windows event fields, decoded XML and source SHA-256.                                        |
+| Linux Audit (auditd) | Auto or explicit               | Local `audit.log`, plain text or gzip. Groups related records and shows each original line and byte offset. Use regular import.                                                           |
 | Local profile        | Explicit saved revision        | Full-line Rust regex with named captures. Single-line text only.                                                                                                                          |
 
 **Parsed** means the reader accepted the record, including plain text without extracted fields. **Partial** keeps recoverable fields when validation or framing fails. **Unparsed** retains the original record when the reader cannot interpret it. Warnings count independently. Even a Parsed line can carry an encoding warning. Parsing status establishes neither reliability nor incident severity.
@@ -136,6 +135,10 @@ The JSON reader accepts explicit offsets or integer epoch milliseconds in `times
 Choose **Auto detect** or **Windows EVTX**, then import a local `.evtx` export. Open an event and use **Filter by attribute Provider** and **Filter by attribute Event ID** to match both fields. The inspector identifies the binary record by its EVTX record ID and source SHA-256. The **Event XML** tab shows the decoded representation. Keep the original file to verify the binary evidence.
 
 Saved cases retain the decoded XML and source identity. The CSV and JSON Lines exports retain the event fields and record ID. Select **Include raw evidence** to add the decoded XML. This reader supports complete files, with no compressed or checkpointed EVTX import, deleted-record recovery or localized message rendering. An unreadable record, invalid file or cancellation rolls back the import. See the [Delivery 7 acceptance guide](docs/delivery-7-acceptance.md).
+
+### Inspect a Linux Audit event
+
+Choose **Auto detect** or **Linux Audit (auditd)** and import a local `audit.log`. Search for a value from any of its records and open the result. The lower inspector shows original lines with their line numbers and byte offsets. The source path and SHA-256 are available under **Provenance**. See the [Delivery 8 acceptance guide](docs/delivery-8-acceptance.md).
 
 <details>
 <summary>Preview a custom reader for an application log</summary>
@@ -261,10 +264,10 @@ npm run format:check
 
 Core tests run without desktop libraries. Workspace tests and Clippy require desktop prerequisites. On Windows add `--target x86_64-pc-windows-msvc` to Cargo test and Clippy commands before any `--` separator.
 
-To regenerate the bundled browser sample from the Rust engine, run the following command and review the resulting diff.
+To regenerate the test-only UI fixture from the Rust engine, run the following command and review the resulting diff.
 
 ```sh
-cargo run -p dfir-log-core --example export_demo --locked > src/demo-data.json
+cargo run -p dfir-log-core --example export_test_fixture --locked > tests/fixtures/apache-mixed-ui.json
 ```
 
 </details>
@@ -273,7 +276,7 @@ cargo run -p dfir-log-core --example export_demo --locked > src/demo-data.json
 
 - **Protect local evidence.** Temporary storage, saved cases and exports are unencrypted by the app. Cases can contain raw logs, paths, search terms and profile definitions. Close the case before backup because DuckDB may use an adjacent write-ahead log. Saving requires a new file. Individual sources cannot be removed.
 - **Manage temporary files.** Save a populated temporary case before switching. Normal exit cleans up temporary storage, but crashes can leave files behind. There is no secure erasure.
-- **Check input limits.** Use regular UTF-8 text files, plain or gzip. The app detects gzip automatically and decodes up to **10 GiB** per compressed source into temporary storage. ZIP, EVTX and UTF-16 remain unsupported. Each physical line and each grouped transaction must fit within **1 MiB including terminators**.
+- **Check input limits.** Use regular UTF-8 text files, plain or gzip. The app detects gzip automatically and decodes up to **10 GiB** per compressed source into temporary storage. Use uncompressed standalone EVTX files with the Windows reader. ZIP and UTF-16 are unsupported. Each physical line and each grouped transaction must fit within **1 MiB including terminators**.
 - **Check the host environment.** The app requires no account or cloud backend and has no telemetry, remote parser downloads or automatic updater. DuckDB external access and automatic extension downloads are disabled. OS services, antivirus and webview maintenance remain outside the app's control. Zero network egress has not been established.
 
 ## Project status and roadmap
