@@ -70,6 +70,10 @@ jobs:
       - run: cargo fmt --all --check
       - run: npm run build
       - run: cargo test --workspace --release --locked --target ${{ matrix.target }}
+      - name: Compare EVTX import to Windows Event Log
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tests/windows_evtx.ps1
       - run: cargo clippy --workspace --all-targets --release --locked --target ${{ matrix.target }} -- -D warnings
       - run: npm run desktop:build -- --bundles ${{ matrix.bundles }} --target ${{ matrix.target }}
       - name: Verify Windows user installation

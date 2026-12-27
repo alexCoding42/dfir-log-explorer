@@ -7,6 +7,7 @@ export type ParserMode =
   | "iptables"
   | "haproxy"
   | "modsecurity"
+  | "evtx"
   | "text"
   | "custom";
 export type ParseStatus = "parsed" | "partial" | "unparsed";
@@ -22,7 +23,9 @@ export type SearchField =
   | "protocol"
   | "referrer"
   | "userAgent"
-  | "parser";
+  | "parser"
+  | "evtxProvider"
+  | "evtxEventId";
 export type SortField =
   | "sourceId"
   | "lineNumber"
@@ -44,6 +47,7 @@ export interface ImportProgress {
   bytesRead: number;
   totalBytes: number;
   linesRead: number;
+  recordsRead?: number;
   elapsedMs: number;
 }
 export interface SourceSummary {
@@ -87,12 +91,13 @@ export interface EventRow {
   referrer: string | null;
   userAgent: string | null;
   parseError: string | null;
+  jsonFields?: Record<string, unknown>;
 }
 export interface EventDetail extends EventRow {
   endLineNumber?: number;
   raw: string;
   rawHex: string | null;
-  jsonFields?: Record<string, unknown>;
+  decodedXml?: string;
 }
 export interface JsonFilter {
   key: string;

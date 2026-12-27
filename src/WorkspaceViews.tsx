@@ -45,10 +45,15 @@ function EvidenceItem({
               </dd>
             </div>
             <div>
-              <dt>Events / source lines</dt>
+              <dt>
+                {source.parserMode === "evtx"
+                  ? "Events"
+                  : "Events / source lines"}
+              </dt>
               <dd>
-                {formatNumber(source.totalEvents)} /{" "}
-                {formatNumber(source.totalLines || source.totalEvents)}
+                {formatNumber(source.totalEvents)}
+                {source.parserMode !== "evtx" &&
+                  ` / ${formatNumber(source.totalLines || source.totalEvents)}`}
               </dd>
             </div>
             <div>

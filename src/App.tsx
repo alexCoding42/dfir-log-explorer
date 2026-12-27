@@ -31,7 +31,7 @@ import {
 } from "./InvestigationStatistics";
 import { ParsingSummary } from "./ParsingSummary";
 import { TimelineChart } from "./TimelineChart";
-import { LogFilterBar } from "./LogFilterBar";
+import { LogFilterBar, searchFields } from "./LogFilterBar";
 import { formatBytes, formatNumber } from "./format";
 import { usePreference, useTheme, type Theme } from "./preferences";
 import type {
@@ -320,7 +320,9 @@ export function App({ bridge }: { bridge: Bridge }) {
         setPage(emptyPage);
         setPageAvailable(false);
         setNotice(
-          `Imported ${formatNumber(summary.totalEvents)} events from ${formatNumber(summary.totalLines || summary.totalEvents)} lines. Source file unchanged.`,
+          summary.parserMode === "evtx"
+            ? `Imported ${formatNumber(summary.totalEvents)} EVTX records. Source file unchanged.`
+            : `Imported ${formatNumber(summary.totalEvents)} events from ${formatNumber(summary.totalLines || summary.totalEvents)} lines. Source file unchanged.`,
         );
       } catch (reason) {
         const message =
@@ -532,7 +534,10 @@ export function App({ bridge }: { bridge: Bridge }) {
     setView("Explore");
     setNotice("Saved search applied.");
   }
-  function drillDown(dimension: Dimension, value: string) {
+  function drillDown(
+    dimension: Dimension | "evtxProvider" | "evtxEventId",
+    value: string,
+  ) {
     if (dimension === "sourceId") setSourceId(Number(value));
     else if (
       !fieldFilters.some((f) => f.field === dimension && f.value === value)
@@ -561,7 +566,10 @@ export function App({ bridge }: { bridge: Bridge }) {
             setOffset(0);
           }}
         >
-          {filter.field} = {filter.value.slice(0, 80)} ×
+          {filter.field === "evtxProvider" || filter.field === "evtxEventId"
+            ? searchFields.find((field) => field.key === filter.field)?.label
+            : filter.field}{" "}
+          = {filter.value.slice(0, 80)} ×
         </button>
       ))}
     </div>
@@ -693,9 +701,10 @@ export function App({ bridge }: { bridge: Bridge }) {
                 {cancelling ? "Stopping operation…" : "Importing locally…"}
               </strong>
               <span>
-                {importName} · {formatNumber(progress?.linesRead ?? 0)} lines
-                read · {formatBytes(progress?.bytesRead ?? 0)} /{" "}
-                {formatBytes(progress?.totalBytes ?? 0)}
+                {importName} ·{" "}
+                {progress?.recordsRead !== undefined
+                  ? `${formatNumber(progress.recordsRead)} EVTX records read`
+                  : `${formatNumber(progress?.linesRead ?? 0)} lines read · ${formatBytes(progress?.bytesRead ?? 0)} / ${formatBytes(progress?.totalBytes ?? 0)}`}
               </span>
               <button
                 className="secondary-button"
@@ -709,7 +718,11 @@ export function App({ bridge }: { bridge: Bridge }) {
               className="progress-track"
               role="progressbar"
               aria-label="Import progress"
-              aria-valuenow={Math.round(percent)}
+              aria-valuenow={
+                progress?.recordsRead === undefined
+                  ? Math.round(percent)
+                  : undefined
+              }
               aria-valuemin={0}
               aria-valuemax={100}
             >
@@ -919,8 +932,20 @@ export function App({ bridge }: { bridge: Bridge }) {
                     source
                   }
                   onJsonFilter={(filter) => {
-                    setJsonFilter(filter);
-                    setOffset(0);
+                    if (
+                      detail.parser === "evtx" &&
+                      filter.key === "evtx.provider"
+                    ) {
+                      drillDown("evtxProvider", filter.value);
+                    } else if (
+                      detail.parser === "evtx" &&
+                      filter.key === "evtx.eventId"
+                    ) {
+                      drillDown("evtxEventId", filter.value);
+                    } else {
+                      setJsonFilter(filter);
+                      setOffset(0);
+                    }
                   }}
                   onClose={closeDetails}
                   onFilter={exactFilter}
@@ -970,7 +995,8 @@ export function App({ bridge }: { bridge: Bridge }) {
                 </button>
                 <div className="supported-formats">
                   Apache / Nginx <span>·</span> JSON Lines <span>·</span> Syslog
-                  <span>·</span> Firewall / WAF <span>·</span> HAProxy
+                  <span>·</span> Firewall / WAF <span>·</span> HAProxy{" "}
+                  <span>·</span> Windows EVTX
                 </div>
                 <div className="empty-workflow">
                   <span>

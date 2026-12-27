@@ -15,6 +15,7 @@ pub enum ParserMode {
     Iptables,
     Haproxy,
     Modsecurity,
+    Evtx,
     Text,
     Custom,
 }
@@ -79,6 +80,13 @@ pub fn parse_line(line: &str, mode: ParserMode) -> ParsedFields {
         ParserMode::Iptables => return crate::security_formats::iptables(line),
         ParserMode::Haproxy => return crate::security_formats::haproxy(line),
         ParserMode::Modsecurity => return crate::security_formats::modsecurity(line),
+        ParserMode::Evtx => {
+            return ParsedFields {
+                parser: "evtx".into(),
+                parse_error: Some("Select a standalone Windows EVTX file.".into()),
+                ..Default::default()
+            }
+        }
         _ => {}
     }
     let mut fields = ParsedFields {

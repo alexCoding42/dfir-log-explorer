@@ -11,8 +11,8 @@ export const parsers: {
     mode: "auto",
     name: "Auto detect",
     description:
-      "Recognizes access records and JSON objects. Unknown lines remain searchable as raw text with Unparsed status.",
-    formats: "Apache / Nginx Combined · JSON Lines · raw text",
+      "Recognizes standalone Windows EVTX, access records and JSON objects. Unknown text lines remain searchable with Unparsed status.",
+    formats: "Windows EVTX · Apache / Nginx Combined · JSON Lines · raw text",
   },
   {
     mode: "apache",
@@ -63,6 +63,13 @@ export const parsers: {
       "Groups native ModSecurity 2.x A–Z transactions, up to 1 MiB per event. Extracts request, response and trailer fields; incomplete transactions remain visible with diagnostics.",
     formats:
       "Native serial audit · multiline · matching transaction boundaries",
+  },
+  {
+    mode: "evtx",
+    name: "Windows EVTX",
+    description:
+      "Reads standalone local Windows event logs. Shows decoded XML and the source record ID. Use a regular import.",
+    formats: "Windows Event Log export (.evtx)",
   },
   {
     mode: "text",

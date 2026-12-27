@@ -354,7 +354,9 @@ test("themes, navigation, evidence, inspector closure and desktop dimensions", a
   ).toBeVisible();
   await expect(page.locator(".hash-value")).toHaveText(/[a-f0-9]{64}/);
   await page.getByRole("button", { name: "Parsers", exact: true }).click();
-  await expect(page.locator(".parser-card")).toHaveCount(9);
+  await expect(
+    page.getByRole("heading", { name: "Windows EVTX", exact: true }),
+  ).toBeVisible();
   await page
     .getByRole("button", { name: "Select parser", exact: true })
     .first()

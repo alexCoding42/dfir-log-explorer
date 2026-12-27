@@ -92,15 +92,25 @@ export function EventTable({
     migratedColumns,
     validColumns,
   );
+  const hasEvtx = sources.some((source) => source.parserMode === "evtx");
   const columns = useMemo<ColumnDef<EventRow>[]>(
     () =>
       columnOptions.map((c) => ({
         accessorKey: c.key,
         id: c.key,
-        header: c.label,
-        size: c.size,
-        cell: ({ getValue }) => {
-          const value = getValue<string | number | null>();
+        header: hasEvtx
+          ? c.key === "lineNumber"
+            ? "Line / record"
+            : c.key === "preview"
+              ? "Event preview"
+              : c.label
+          : c.label,
+        size: hasEvtx && c.key === "lineNumber" ? 166 : c.size,
+        cell: ({ getValue, row }) => {
+          const value =
+            c.key === "lineNumber" && row.original.parser === "evtx"
+              ? String(row.original.jsonFields?.["evtx.recordId"] ?? "—")
+              : getValue<string | number | null>();
           if (c.key === "sourceId")
             return (
               <span
@@ -148,7 +158,7 @@ export function EventTable({
           );
         },
       })),
-    [sources],
+    [sources, hasEvtx],
   );
   const table = useReactTable({
     data: rows,
