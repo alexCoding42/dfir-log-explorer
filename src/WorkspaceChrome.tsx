@@ -49,10 +49,7 @@ export function Sidebar({
           <small>LOG EXPLORER</small>
         </div>
       </div>
-      <div className="workspace-label">
-        <span>WORKSPACE</span>
-        <span className="version-tag">Delivery 4</span>
-      </div>
+      <div className="workspace-label">WORKSPACE</div>
       <nav>
         {(
           [
