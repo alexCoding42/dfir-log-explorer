@@ -222,10 +222,9 @@ fn import_filter_reopen_and_export_evtx_provenance() {
     assert_eq!(page.total, 2);
     assert_ne!(page.rows[0].source_id, page.rows[1].source_id);
     for row in &page.rows {
-        assert_eq!(
-            row.fields.json_fields.as_ref().unwrap()["evtx.recordId"],
-            FIRST_ID.to_string()
-        );
+        let preview = row.fields.json_fields.as_ref().unwrap();
+        assert_eq!(preview.len(), 1);
+        assert_eq!(preview["evtx.recordId"], FIRST_ID.to_string());
         let fields = engine
             .detail(row.id)
             .unwrap()
@@ -237,6 +236,13 @@ fn import_filter_reopen_and_export_evtx_provenance() {
         assert_eq!(fields["evtx.channel"], "Application");
         assert_eq!(row.fields.timestamp_ms, Some(1_704_067_200_000));
     }
+    let provider_search = Query {
+        search: "explorer".into(),
+        search_field: SearchField::EvtxProvider,
+        limit: 10,
+        ..Default::default()
+    };
+    assert_eq!(engine.query(&provider_search).unwrap().total, 4);
     let id = page.rows[0].id;
     let xml = engine.detail(id).unwrap().decoded_xml.unwrap();
     assert!(xml.contains("workstation-test-1"));

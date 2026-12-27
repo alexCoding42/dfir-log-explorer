@@ -24,9 +24,7 @@ const LIST_COLUMNS: &str = "id, line_number, byte_offset, substring(message, 1, 
     timestamp, timestamp_ms, substring(source_ip, 1, 160), substring(method, 1, 32),
     substring(path, 1, 240), substring(protocol, 1, 32), status, response_bytes,
     substring(referrer, 1, 240), substring(user_agent, 1, 240), substring(parse_error, 1, 512),
-    parse_status, source_id, CASE WHEN parser = 'evtx' THEN
-      json_object('evtx.recordId', json_extract_string(json_fields, '$.\"evtx.recordId\"'))::VARCHAR
-    END AS json_fields";
+    parse_status, source_id, CASE WHEN parser = 'evtx' THEN json_fields END AS json_fields";
 
 #[derive(Debug, Error)]
 pub enum EngineError {
@@ -1024,7 +1022,7 @@ impl Engine {
                 "SELECT {LIST_COLUMNS} FROM events WHERE id > ? ORDER BY id LIMIT ?"
             ))?;
             statement
-                .query_map(params![query.offset as i64, query.limit], event_row)?
+                .query_map(params![query.offset as i64, query.limit], event_list_row)?
                 .collect::<Result<Vec<_>, _>>()?
         } else {
             // Start at the nearer end so DuckDB need not retain a large skipped prefix.
@@ -1052,7 +1050,7 @@ impl Engine {
             page_values.push(Value::BigInt(limit as i64));
             page_values.push(Value::BigInt(offset as i64));
             let mut rows = statement
-                .query_map(params_from_iter(page_values.iter()), event_row)?
+                .query_map(params_from_iter(page_values.iter()), event_list_row)?
                 .collect::<Result<Vec<_>, _>>()?;
             if reverse {
                 rows.reverse();
@@ -1130,7 +1128,15 @@ fn index_attributes(
     Ok(indexed)
 }
 
-pub(crate) fn event_row(row: &duckdb::Row<'_>) -> duckdb::Result<EventRow> {
+fn event_list_row(row: &duckdb::Row<'_>) -> duckdb::Result<EventRow> {
+    let mut event = event_row(row)?;
+    if let Some(fields) = &mut event.fields.json_fields {
+        fields.retain(|key, _| key == "evtx.recordId");
+    }
+    Ok(event)
+}
+
+fn event_row(row: &duckdb::Row<'_>) -> duckdb::Result<EventRow> {
     Ok(EventRow {
         source_id: row.get::<_, i64>(17)? as u64,
         id: row.get::<_, i64>(0)? as u64,

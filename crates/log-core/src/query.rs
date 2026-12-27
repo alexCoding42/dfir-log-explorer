@@ -29,8 +29,8 @@ impl SearchField {
             Self::Method => "method", Self::Path => "path", Self::Status => "CAST(status AS VARCHAR)",
             Self::ResponseBytes => "CAST(response_bytes AS VARCHAR)", Self::Protocol => "protocol",
             Self::Referrer => "referrer", Self::UserAgent => "user_agent", Self::Parser => "parser",
-            Self::EvtxProvider => r#"CASE WHEN parser = 'evtx' THEN json_extract_string(json_fields, '$."evtx.provider"') END"#,
-            Self::EvtxEventId => r#"CASE WHEN parser = 'evtx' THEN json_extract_string(json_fields, '$."evtx.eventId"') END"#,
+            Self::EvtxProvider => "CASE WHEN parser = 'evtx' THEN (SELECT max(value) FROM event_attributes WHERE event_id = events.id AND key = 'evtx.provider') END",
+            Self::EvtxEventId => "CASE WHEN parser = 'evtx' THEN (SELECT max(value) FROM event_attributes WHERE event_id = events.id AND key = 'evtx.eventId') END",
         }
     }
 }
