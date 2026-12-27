@@ -134,6 +134,9 @@ export function VolumeTools({
             />{" "}
             Include raw evidence
           </label>
+          {info.sources.some((source) => source.parserMode === "evtx") && (
+            <small>For EVTX, this includes decoded XML.</small>
+          )}
           <button
             className="secondary-button"
             disabled={disabled || !info.sources.length}

@@ -252,6 +252,7 @@ export function ImportActions({
           <option value="iptables">Netfilter / iptables</option>
           <option value="haproxy">HAProxy HTTP</option>
           <option value="modsecurity">ModSecurity audit</option>
+          <option value="evtx">Windows EVTX</option>
           <option value="text">Plain text</option>
           <option value="custom" disabled={!profileLabel}>
             {profileLabel ?? "Custom profile — choose in Parsers"}

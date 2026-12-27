@@ -136,6 +136,7 @@ export function SourceFilters({
           <option value="iptables">Netfilter / iptables</option>
           <option value="haproxy">HAProxy HTTP</option>
           <option value="modsecurity">ModSecurity audit</option>
+          <option value="evtx">Windows EVTX</option>
           <option value="text">Text</option>
           <option value="custom">Custom profile</option>
         </select>

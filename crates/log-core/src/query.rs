@@ -18,6 +18,8 @@ pub enum SearchField {
     Referrer,
     UserAgent,
     Parser,
+    EvtxProvider,
+    EvtxEventId,
 }
 impl SearchField {
     pub fn sql(self) -> &'static str {
@@ -27,6 +29,8 @@ impl SearchField {
             Self::Method => "method", Self::Path => "path", Self::Status => "CAST(status AS VARCHAR)",
             Self::ResponseBytes => "CAST(response_bytes AS VARCHAR)", Self::Protocol => "protocol",
             Self::Referrer => "referrer", Self::UserAgent => "user_agent", Self::Parser => "parser",
+            Self::EvtxProvider => "CASE WHEN parser = 'evtx' THEN (SELECT max(value) FROM event_attributes WHERE event_id = events.id AND key = 'evtx.provider') END",
+            Self::EvtxEventId => "CASE WHEN parser = 'evtx' THEN (SELECT max(value) FROM event_attributes WHERE event_id = events.id AND key = 'evtx.eventId') END",
         }
     }
 }
@@ -174,6 +178,7 @@ impl Query {
                 ParserMode::Iptables => "iptables",
                 ParserMode::Haproxy => "haproxy",
                 ParserMode::Modsecurity => "modsecurity",
+                ParserMode::Evtx => "evtx",
                 ParserMode::Auto => unreachable!(),
             };
             clauses.push("parser = ?".into());

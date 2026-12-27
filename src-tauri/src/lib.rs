@@ -46,9 +46,9 @@ async fn pick_file(
             .dialog()
             .file()
             .add_filter(
-                "Log and text files",
+                "Log files",
                 &[
-                    "log", "txt", "access", "out", "jsonl", "ndjson", "json", "gz",
+                    "log", "txt", "access", "out", "jsonl", "ndjson", "json", "gz", "evtx",
                 ],
             )
             .add_filter("All files", &["*"])

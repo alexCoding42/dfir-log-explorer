@@ -19,6 +19,12 @@ import type {
   SourceSummary,
 } from "./types";
 type Tab = "Details" | "Raw Log" | "Parse Diagnostics";
+const windowsAttributeLabels: Record<string, string> = {
+  "evtx.provider": "Provider",
+  "evtx.eventId": "Event ID",
+  "evtx.channel": "Channel",
+  "evtx.computer": "Computer",
+};
 export function DetailPanel({
   detail,
   source,
@@ -44,6 +50,17 @@ export function DetailPanel({
 }) {
   const [tab, setTab] = useState<Tab>("Details");
   const [message, setMessage] = useState("");
+  const isEvtx = detail.parser === "evtx";
+  const recordId = String(
+    detail.jsonFields?.["evtx.recordId"] ?? "Unavailable",
+  );
+  const evidence = detail.decodedXml ?? detail.raw;
+  const attributes = isEvtx
+    ? Object.keys(windowsAttributeLabels).map((key): [string, unknown] => [
+        key,
+        detail.jsonFields?.[key] ?? null,
+      ])
+    : Object.entries(detail.jsonFields ?? {});
   useEffect(() => {
     setMessage("");
   }, [detail.id]);
@@ -54,7 +71,7 @@ export function DetailPanel({
   }[] = [
     {
       key: "timestamp",
-      label: "Timestamp / source offset",
+      label: isEvtx ? "Event timestamp" : "Timestamp / source offset",
       value: detail.timestamp,
     },
     { key: "sourceIp", label: "Client IP / host", value: detail.sourceIp },
@@ -70,7 +87,10 @@ export function DetailPanel({
     { key: "referrer", label: "Referer", value: detail.referrer },
     { key: "userAgent", label: "User-Agent", value: detail.userAgent },
   ];
-  const available = fields.filter((f) => f.value !== null);
+  const visibleFields = isEvtx
+    ? fields.filter((field) => field.key === "timestamp")
+    : fields;
+  const available = visibleFields.filter((f) => f.value !== null);
   async function copy(value: string) {
     try {
       await navigator.clipboard.writeText(value);
@@ -86,17 +106,19 @@ export function DetailPanel({
       <div className="raw-heading">
         <strong>
           <FileText size={14} />
-          Original log event
+          {isEvtx ? "Decoded event XML" : "Original log event"}
         </strong>
-        <button className="text-button" onClick={() => void copy(detail.raw)}>
+        <button className="text-button" onClick={() => void copy(evidence)}>
           <Copy size={13} />
-          Copy raw log
+          {isEvtx ? "Copy XML" : "Copy raw log"}
         </button>
       </div>
       <pre className="raw-event" tabIndex={0}>
-        {detail.raw}
+        {evidence}
       </pre>
-      {detail.raw === "" && <p className="muted">Empty source line.</p>}
+      {!isEvtx && detail.raw === "" && (
+        <p className="muted">Empty source line.</p>
+      )}
       {detail.rawHex && (
         <>
           <h3>Original bytes / hexadecimal</h3>
@@ -117,9 +139,11 @@ export function DetailPanel({
         <div>
           <span className="eyebrow">EVENT INSPECTOR</span>
           <h2>
-            {detail.endLineNumber && detail.endLineNumber > detail.lineNumber
-              ? `Lines ${detail.lineNumber}–${detail.endLineNumber}`
-              : `Line ${detail.lineNumber}`}
+            {isEvtx
+              ? `EVTX record ${recordId}`
+              : detail.endLineNumber && detail.endLineNumber > detail.lineNumber
+                ? `Lines ${detail.lineNumber}–${detail.endLineNumber}`
+                : `Line ${detail.lineNumber}`}
           </h2>
         </div>
         <div className="detail-navigation">
@@ -151,7 +175,7 @@ export function DetailPanel({
       <div className="detail-meta">
         <ParsingStatusBadge status={detail.parseStatus} />
         <span className="parser-tag">{detail.parser.replaceAll("_", " ")}</span>
-        <span className="mono">Offset {detail.byteOffset} B</span>
+        {!isEvtx && <span className="mono">Offset {detail.byteOffset} B</span>}
       </div>
       <div
         className="inspector-tabs"
@@ -181,7 +205,7 @@ export function DetailPanel({
                 ?.focus();
             }}
           >
-            {label}
+            {isEvtx && label === "Raw Log" ? "Event XML" : label}
           </button>
         ))}
       </div>
@@ -206,7 +230,7 @@ export function DetailPanel({
               Extracted fields <span>{available.length}</span>
             </h3>
             <dl className="field-list">
-              {fields.map((field) => (
+              {visibleFields.map((field) => (
                 <div key={field.key}>
                   <dt>{field.label}</dt>
                   <dd>
@@ -246,34 +270,45 @@ export function DetailPanel({
                 </div>
               ))}
             </dl>
-            {detail.jsonFields && Object.keys(detail.jsonFields).length > 0 && (
+            {attributes.length > 0 && (
               <>
-                <h3>Reader attributes / JSON fields</h3>
+                <h3>
+                  {isEvtx
+                    ? "Windows event fields"
+                    : "Reader attributes / JSON fields"}
+                </h3>
                 <dl className="field-list">
-                  {Object.entries(detail.jsonFields).map(([key, value]) => {
+                  {attributes.map(([key, value]) => {
+                    const label = isEvtx
+                      ? (windowsAttributeLabels[key] ?? key)
+                      : key;
                     const scalar =
                       typeof value === "string" ||
                       typeof value === "number" ||
                       typeof value === "boolean";
                     const text =
-                      typeof value === "string" ? value : JSON.stringify(value);
+                      isEvtx && value === null
+                        ? "—"
+                        : typeof value === "string"
+                          ? value
+                          : JSON.stringify(value);
                     return (
                       <div key={key}>
-                        <dt>{key}</dt>
+                        <dt>{label}</dt>
                         <dd>
                           <span>{text}</span>
                           {scalar && (
                             <div className="field-actions">
                               <button
                                 className="icon-button"
-                                aria-label={`Copy attribute ${key}`}
+                                aria-label={`Copy attribute ${label}`}
                                 onClick={() => void copy(text)}
                               >
                                 <Copy size={12} />
                               </button>
                               <button
                                 className="icon-button"
-                                aria-label={`Filter by attribute ${key}`}
+                                aria-label={`Filter by attribute ${label}`}
                                 disabled={
                                   disabled ||
                                   key.length > 4096 ||
@@ -326,8 +361,9 @@ export function DetailPanel({
               </div>
             </dl>
             <p className="detail-note">
-              Missing optional fields do not indicate a parsing failure. Parsing
-              quality and HTTP response codes are independent.
+              {isEvtx
+                ? "Events without a usable Windows timestamp remain searchable."
+                : "Missing optional fields do not indicate a parsing failure. Parsing quality and HTTP response codes are independent."}
             </p>
             <button
               className="secondary-button"
@@ -357,18 +393,31 @@ export function DetailPanel({
               </small>
             </>
           )}
-          <span>
-            Source{" "}
-            {detail.endLineNumber && detail.endLineNumber > detail.lineNumber
-              ? `lines ${detail.lineNumber}–${detail.endLineNumber}`
-              : `line ${detail.lineNumber}`}{" "}
-            · byte offset {detail.byteOffset}
-          </span>
-          <small>
-            Raw bytes are retained in the local session. Display text excludes
-            the final line terminator; internal line breaks are retained.
-            Invalid UTF-8 uses replacement characters.
-          </small>
+          {isEvtx ? (
+            <>
+              <span>EVTX record ID {recordId}</span>
+              <small>
+                This case retains the decoded XML. Use the source file to
+                examine the binary evidence.
+              </small>
+            </>
+          ) : (
+            <>
+              <span>
+                Source{" "}
+                {detail.endLineNumber &&
+                detail.endLineNumber > detail.lineNumber
+                  ? `lines ${detail.lineNumber}–${detail.endLineNumber}`
+                  : `line ${detail.lineNumber}`}{" "}
+                · byte offset {detail.byteOffset}
+              </span>
+              <small>
+                Raw bytes are retained in the local session. Display text
+                excludes the final line terminator; internal line breaks are
+                retained. Invalid UTF-8 uses replacement characters.
+              </small>
+            </>
+          )}
         </div>
       </div>
       {message && (

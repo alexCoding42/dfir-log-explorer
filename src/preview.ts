@@ -34,6 +34,7 @@ export const emptyStatistics: Statistics = {
   readerCounts: [],
 };
 function field(row: EventDetail, key: SearchField): string {
+  if (key === "evtxProvider" || key === "evtxEventId") return "";
   if (key === "raw") return row.raw;
   if (key === "all")
     return [

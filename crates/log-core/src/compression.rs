@@ -20,14 +20,20 @@ pub struct CompressionInfo {
 }
 
 pub(crate) fn digest(path: &Path, cancelled: &AtomicBool) -> Result<String, EngineError> {
-    let mut file = File::open(path)?;
+    digest_reader(File::open(path)?, cancelled)
+}
+
+pub(crate) fn digest_reader(
+    mut reader: impl Read,
+    cancelled: &AtomicBool,
+) -> Result<String, EngineError> {
     let mut hash = Sha256::new();
     let mut buffer = [0; 256 * 1024];
     loop {
         if cancelled.load(Ordering::Relaxed) {
             return Err(EngineError::Cancelled);
         }
-        let n = file.read(&mut buffer)?;
+        let n = reader.read(&mut buffer)?;
         if n == 0 {
             break;
         }

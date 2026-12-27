@@ -26,6 +26,8 @@ export const searchFields: { key: SearchField; label: string }[] = [
   { key: "protocol", label: "Protocol" },
   { key: "referrer", label: "Referer" },
   { key: "userAgent", label: "User-Agent" },
+  { key: "evtxProvider", label: "EVTX provider" },
+  { key: "evtxEventId", label: "EVTX event ID" },
 ];
 export function LogFilterBar({
   source,

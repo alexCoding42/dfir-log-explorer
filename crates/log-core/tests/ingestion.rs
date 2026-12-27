@@ -280,15 +280,14 @@ fn rejects_unsupported_archives_binary_and_utf16_sources_without_replacing_data(
             |_| {},
         )
         .unwrap();
-    for signature in [b"PK\x03\x04".as_slice(), b"ElfFile\0", b"\xff\xfe"] {
+    for (signature, mode) in [
+        (b"PK\x03\x04".as_slice(), ParserMode::Auto),
+        (b"ElfFile\0".as_slice(), ParserMode::Text),
+        (b"\xff\xfe".as_slice(), ParserMode::Auto),
+    ] {
         let file = source(signature);
         assert!(matches!(
-            engine.import(
-                file.path(),
-                ParserMode::Auto,
-                &AtomicBool::new(false),
-                |_| {}
-            ),
+            engine.import(file.path(), mode, &AtomicBool::new(false), |_| {}),
             Err(EngineError::UnsupportedFormat)
         ));
         assert_eq!(engine.query(&query("keep this")).unwrap().total, 1);

@@ -23,7 +23,8 @@ pub const PAGE_SIZE: u32 = 500;
 const LIST_COLUMNS: &str = "id, line_number, byte_offset, substring(message, 1, 240), parser,
     timestamp, timestamp_ms, substring(source_ip, 1, 160), substring(method, 1, 32),
     substring(path, 1, 240), substring(protocol, 1, 32), status, response_bytes,
-    substring(referrer, 1, 240), substring(user_agent, 1, 240), substring(parse_error, 1, 512), parse_status, source_id, NULL AS json_fields";
+    substring(referrer, 1, 240), substring(user_agent, 1, 240), substring(parse_error, 1, 512),
+    parse_status, source_id, CASE WHEN parser = 'evtx' THEN json_fields END AS json_fields";
 
 #[derive(Debug, Error)]
 pub enum EngineError {
@@ -71,8 +72,14 @@ pub enum EngineError {
     SourceChanged,
     #[error("Select a regular file, not a directory or device.")]
     NotRegularFile,
-    #[error("Supported sources are text logs and gzip. ZIP, UTF-16 and binary formats need a dedicated reader.")]
+    #[error("Supported sources are text logs, gzip text logs and standalone EVTX files.")]
     UnsupportedFormat,
+    #[error("Invalid, truncated or unreadable Windows EVTX source. Import was not published.")]
+    InvalidEvtx,
+    #[error("EVTX requires an uncompressed file and a regular import without checkpoints.")]
+    UnsupportedEvtxOptions,
+    #[error("Decoded EVTX event XML exceeds 1 MiB. Import was not published.")]
+    EvtxRecordTooLarge,
     #[error("Invalid query: use a 1–500 limit, nonnegative offset, values up to 4096 characters, and a valid increasing time range.")]
     InvalidQuery,
     #[error("Invalid saved search: use a unique name of 1–120 characters and a valid query; at most 200 searches per case.")]
@@ -101,6 +108,8 @@ pub struct ImportProgress {
     pub bytes_read: u64,
     pub total_bytes: u64,
     pub lines_read: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub records_read: Option<u64>,
     pub elapsed_ms: u64,
 }
 
@@ -156,6 +165,8 @@ pub struct EventDetail {
     pub end_line_number: u64,
     pub raw: String,
     pub raw_hex: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decoded_xml: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -331,6 +342,155 @@ impl Engine {
         Ok(summary)
     }
 
+    fn import_evtx(
+        &mut self,
+        path: &Path,
+        mut input: BufReader<File>,
+        identity: Option<(&str, &str)>,
+        cancelled: &AtomicBool,
+        mut progress: impl FnMut(ImportProgress),
+    ) -> Result<SourceSummary, EngineError> {
+        let started = Instant::now();
+        let before = input.get_ref().metadata()?;
+        let total_bytes = before.len();
+        let mut report = |bytes_read, records_read| {
+            progress(ImportProgress {
+                bytes_read,
+                total_bytes,
+                lines_read: 0,
+                records_read: Some(records_read),
+                elapsed_ms: started.elapsed().as_millis() as u64,
+            })
+        };
+        report(0, 0);
+        let sha256 = crate::compression::digest_reader(&mut input, cancelled)?;
+        input.seek(SeekFrom::Start(0))?;
+        let mut parser = crate::evtx::reader(&mut input, total_bytes)?;
+        let connection = self.connection()?;
+        let source_id: i64 =
+            connection.query_row("SELECT coalesce(max(id), 0) + 1 FROM sources", [], |row| {
+                row.get(0)
+            })?;
+        let mut id: i64 =
+            connection.query_row("SELECT coalesce(max(id), 0) FROM events", [], |row| {
+                row.get(0)
+            })?;
+        let mut count = 0;
+        let mut warnings = 0;
+        let mut last_progress = Instant::now();
+        connection.execute_batch("BEGIN TRANSACTION;")?;
+        let result = (|| {
+            let mut events = connection.appender("events")?;
+            let mut attributes = connection.appender("event_attributes")?;
+            let mut records = parser.records();
+            loop {
+                if cancelled.load(Ordering::Relaxed) {
+                    return Err(EngineError::Cancelled);
+                }
+                let Some(record) = records.next() else { break };
+                let record = record.map_err(|_| EngineError::InvalidEvtx)?;
+                let fields = crate::evtx::event_fields(&record)?;
+                id += 1;
+                count += 1;
+                warnings += u64::from(fields.parse_error.is_some());
+                index_attributes(&mut attributes, id, &fields)?;
+                let json_fields = fields
+                    .json_fields
+                    .map(|object| serde_json::Value::Object(object).to_string());
+                // EVTX events have no text line, original per-record text bytes or byte offset.
+                events.append_row(params![
+                    id,
+                    0i64,
+                    0i64,
+                    &[] as &[u8],
+                    record.data,
+                    fields.parser,
+                    fields.timestamp,
+                    fields.timestamp_ms,
+                    Option::<String>::None,
+                    Option::<String>::None,
+                    Option::<String>::None,
+                    Option::<String>::None,
+                    Option::<i32>::None,
+                    Option::<i64>::None,
+                    Option::<String>::None,
+                    Option::<String>::None,
+                    fields.parse_error,
+                    fields.parse_status.as_str(),
+                    source_id,
+                    json_fields,
+                ])?;
+                if last_progress.elapsed() >= Duration::from_millis(100) {
+                    report(0, count);
+                    last_progress = Instant::now();
+                }
+            }
+            events.flush()?;
+            attributes.flush()?;
+            drop(events);
+            drop(attributes);
+            let after = std::fs::metadata(path)?;
+            if before.len() != after.len()
+                || before.modified().ok() != after.modified().ok()
+                || crate::compression::digest(path, cancelled)? != sha256
+            {
+                return Err(EngineError::SourceChanged);
+            }
+            let summary = SourceSummary {
+                id: source_id as u64,
+                name: identity.map_or_else(
+                    || {
+                        path.file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned()
+                    },
+                    |(name, _)| name.into(),
+                ),
+                provenance: identity.map_or_else(
+                    || path.to_string_lossy().into_owned(),
+                    |(_, provenance)| provenance.into(),
+                ),
+                parser_mode: ParserMode::Evtx,
+                profile: None,
+                compression: None,
+                partial_events: warnings,
+                unparsed_events: 0,
+                total_bytes,
+                total_events: count,
+                total_lines: 0,
+                parsed_events: count - warnings,
+                text_events: 0,
+                warning_events: warnings,
+                sha256,
+                elapsed_ms: started.elapsed().as_millis() as u64,
+            };
+            let serialized =
+                serde_json::to_string(&summary).map_err(|_| EngineError::UnsupportedCase)?;
+            connection.execute(
+                "INSERT INTO sources VALUES (?, ?)",
+                params![source_id, serialized],
+            )?;
+            if cancelled.load(Ordering::Relaxed) {
+                return Err(EngineError::Cancelled);
+            }
+            connection.execute_batch("COMMIT;")?;
+            Ok(summary)
+        })();
+        let summary = match result {
+            Ok(summary) => summary,
+            Err(error) => {
+                connection.execute_batch("ROLLBACK;")?;
+                return Err(error);
+            }
+        };
+        self.has_json_attributes |= count > 0;
+        self.statistics_cache.borrow_mut().clear();
+        self.page_cache.borrow_mut().clear();
+        report(total_bytes, count);
+        Ok(summary)
+    }
+
     pub fn case_summary(&self) -> Result<CaseSummary, EngineError> {
         let mut statement = self
             .connection()?
@@ -362,8 +522,8 @@ impl Engine {
         })
     }
 
-    /// Append a source atomically. Raw source bytes, including terminators and invalid
-    /// UTF-8, are retained. Cancellation/error preserves the previous session.
+    /// Append a source atomically. Text sources retain the original record bytes.
+    /// EVTX sources retain decoded XML and the source identity.
     pub fn import(
         &mut self,
         path: &Path,
@@ -457,7 +617,11 @@ impl Engine {
             return Err(EngineError::NotRegularFile);
         }
         let original_metadata = std::fs::metadata(path)?;
-        let decoded = crate::compression::decode(path, cancelled, crate::MAX_DECODED_BYTES)?;
+        let decoded = if mode == ParserMode::Evtx {
+            None
+        } else {
+            crate::compression::decode(path, cancelled, crate::MAX_DECODED_BYTES)?
+        };
         let compression = decoded.as_ref().map(|(_, info)| info.clone());
         let path = decoded.as_ref().map_or(path, |(file, _)| file.path());
         let original_name = original_path
@@ -489,9 +653,24 @@ impl Engine {
         let mut last_progress = Instant::now();
         let mut reader = BufReader::with_capacity(256 * 1024, file);
         let signature = reader.fill_buf()?;
+        if mode == ParserMode::Evtx
+            || (mode == ParserMode::Auto
+                && (signature.starts_with(crate::evtx::SIGNATURE)
+                    || original_path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("evtx"))))
+        {
+            if resumable || compression.is_some() || signature.starts_with(b"\x1f\x8b") {
+                return Err(EngineError::UnsupportedEvtxOptions);
+            }
+            if !signature.starts_with(crate::evtx::SIGNATURE) {
+                return Err(EngineError::InvalidEvtx);
+            }
+            return self.import_evtx(original_path, reader, identity, cancelled, progress);
+        }
         if signature.starts_with(b"\x1f\x8b")
             || signature.starts_with(b"PK\x03\x04")
-            || signature.starts_with(b"ElfFile\0")
+            || signature.starts_with(crate::evtx::SIGNATURE)
             || signature.starts_with(b"\xff\xfe")
             || signature.starts_with(b"\xfe\xff")
         {
@@ -595,6 +774,7 @@ impl Engine {
                 bytes_read,
                 total_bytes,
                 lines_read: lines,
+                records_read: None,
                 elapsed_ms: 0,
             });
             loop {
@@ -639,21 +819,8 @@ impl Engine {
                     .json_fields
                     .as_ref()
                     .map(|object| serde_json::Value::Object(object.clone()).to_string());
-                if let Some(object) = &fields.json_fields {
-                    for (key, value) in object {
-                        let scalar = match value {
-                            serde_json::Value::String(value) => Some(value.clone()),
-                            serde_json::Value::Number(_) | serde_json::Value::Bool(_) => {
-                                Some(value.to_string())
-                            }
-                            _ => None,
-                        };
-                        if let Some(value) = scalar {
-                            has_attributes = true;
-                            attributes.append_row(params![first_id + events as i64, key, value])?;
-                        }
-                    }
-                }
+                has_attributes |=
+                    index_attributes(&mut attributes, first_id + events as i64, &fields)?;
                 appender.append_row(params![
                     first_id + events as i64,
                     first_line as i64,
@@ -700,6 +867,7 @@ impl Engine {
                         bytes_read,
                         total_bytes,
                         lines_read: lines,
+                        records_read: None,
                         elapsed_ms: started.elapsed().as_millis() as u64,
                     });
                 }
@@ -708,6 +876,7 @@ impl Engine {
                         bytes_read,
                         total_bytes,
                         lines_read: lines,
+                        records_read: None,
                         elapsed_ms: started.elapsed().as_millis() as u64,
                     });
                     last_progress = Instant::now();
@@ -807,6 +976,7 @@ impl Engine {
             bytes_read,
             total_bytes,
             lines_read: lines,
+            records_read: None,
             elapsed_ms: started.elapsed().as_millis() as u64,
         });
         Ok(summary)
@@ -852,7 +1022,7 @@ impl Engine {
                 "SELECT {LIST_COLUMNS} FROM events WHERE id > ? ORDER BY id LIMIT ?"
             ))?;
             statement
-                .query_map(params![query.offset as i64, query.limit], event_row)?
+                .query_map(params![query.offset as i64, query.limit], event_list_row)?
                 .collect::<Result<Vec<_>, _>>()?
         } else {
             // Start at the nearer end so DuckDB need not retain a large skipped prefix.
@@ -880,7 +1050,7 @@ impl Engine {
             page_values.push(Value::BigInt(limit as i64));
             page_values.push(Value::BigInt(offset as i64));
             let mut rows = statement
-                .query_map(params_from_iter(page_values.iter()), event_row)?
+                .query_map(params_from_iter(page_values.iter()), event_list_row)?
                 .collect::<Result<Vec<_>, _>>()?;
             if reverse {
                 rows.reverse();
@@ -916,19 +1086,57 @@ impl Engine {
         let mut rows = statement.query(params![id as i64])?;
         let row = rows.next()?.ok_or(EngineError::EventNotFound)?;
         let raw_bytes: Vec<u8> = row.get(20)?;
-        Ok(EventDetail {
-            end_line_number: row.get::<_, i64>(1)? as u64
-                + crate::records::physical_lines(&raw_bytes).saturating_sub(1),
-            event: event_row(row)?,
-            raw: row.get(19)?,
-            raw_hex: std::str::from_utf8(&raw_bytes)
-                .err()
-                .map(|_| raw_bytes.iter().map(|byte| format!("{byte:02x}")).collect()),
-        })
+        Ok(event_detail(row, &raw_bytes)?)
     }
 }
 
-pub(crate) fn event_row(row: &duckdb::Row<'_>) -> duckdb::Result<EventRow> {
+pub(crate) fn event_detail(row: &duckdb::Row<'_>, raw_bytes: &[u8]) -> duckdb::Result<EventDetail> {
+    let event = event_row(row)?;
+    let message = row.get(19)?;
+    let (raw, decoded_xml) = if event.fields.parser == "evtx" {
+        (String::new(), Some(message))
+    } else {
+        (message, None)
+    };
+    Ok(EventDetail {
+        end_line_number: event.line_number
+            + crate::records::physical_lines(raw_bytes).saturating_sub(1),
+        event,
+        raw,
+        raw_hex: std::str::from_utf8(raw_bytes)
+            .err()
+            .map(|_| raw_bytes.iter().map(|byte| format!("{byte:02x}")).collect()),
+        decoded_xml,
+    })
+}
+
+fn index_attributes(
+    appender: &mut duckdb::Appender<'_>,
+    id: i64,
+    fields: &ParsedFields,
+) -> duckdb::Result<bool> {
+    let mut indexed = false;
+    for (key, value) in fields.json_fields.iter().flatten() {
+        let scalar = match value {
+            serde_json::Value::String(value) => std::borrow::Cow::Borrowed(value.as_str()),
+            serde_json::Value::Number(_) | serde_json::Value::Bool(_) => value.to_string().into(),
+            _ => continue,
+        };
+        appender.append_row(params![id, key, scalar.as_ref()])?;
+        indexed = true;
+    }
+    Ok(indexed)
+}
+
+fn event_list_row(row: &duckdb::Row<'_>) -> duckdb::Result<EventRow> {
+    let mut event = event_row(row)?;
+    if let Some(fields) = &mut event.fields.json_fields {
+        fields.retain(|key, _| key == "evtx.recordId");
+    }
+    Ok(event)
+}
+
+fn event_row(row: &duckdb::Row<'_>) -> duckdb::Result<EventRow> {
     Ok(EventRow {
         source_id: row.get::<_, i64>(17)? as u64,
         id: row.get::<_, i64>(0)? as u64,

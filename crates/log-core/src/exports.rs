@@ -1,4 +1,4 @@
-use crate::{engine::event_row, records::physical_lines, Engine, EngineError, EventDetail, Query};
+use crate::{engine::event_detail, Engine, EngineError, Query};
 use duckdb::params_from_iter;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -54,15 +54,7 @@ impl Engine {
                 return Err(EngineError::ExportCancelled);
             }
             let bytes: Vec<u8> = row.get(20)?;
-            let detail = EventDetail {
-                end_line_number: row.get::<_, i64>(1)? as u64
-                    + physical_lines(&bytes).saturating_sub(1),
-                event: event_row(row)?,
-                raw: row.get(19)?,
-                raw_hex: std::str::from_utf8(&bytes)
-                    .err()
-                    .map(|_| bytes.iter().map(|b| format!("{b:02x}")).collect()),
-            };
+            let detail = event_detail(row, &bytes)?;
             let source = sources
                 .iter()
                 .find(|s| s.id == detail.event.source_id)
@@ -71,7 +63,14 @@ impl Engine {
                 serde_json::to_value(&detail).map_err(|_| EngineError::UnsupportedCase)?;
             let object = event.as_object_mut().ok_or(EngineError::UnsupportedCase)?;
             object.remove("preview");
-            if include_raw {
+            if detail.decoded_xml.is_some() {
+                for key in ["lineNumber", "endLineNumber", "byteOffset", "raw", "rawHex"] {
+                    object.remove(key);
+                }
+                if !include_raw {
+                    object.remove("decodedXml");
+                }
+            } else if include_raw {
                 // Preserve terminators too, unlike the inspector's display text.
                 object.insert(
                     "raw".into(),

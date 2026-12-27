@@ -112,7 +112,7 @@ Native Linux v0.5.0 with synthetic data. The inspector and timeline use the bund
 
 ## Supported log formats
 
-**Auto detect** recognizes Apache-compatible access records and JSON objects. Unknown lines remain searchable as Unparsed. Apache and Nginx layouts overlap, so the match alone cannot identify the server.
+**Auto detect** recognizes standalone Windows EVTX files, Apache-compatible access records and JSON objects. Unknown text lines remain searchable as Unparsed. Apache and Nginx layouts overlap, so the match alone cannot identify the server.
 
 | Reader               | Selection                      | Supported layout and limits                                                                                                                                                               |
 | -------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -124,11 +124,18 @@ Native Linux v0.5.0 with synthetic data. The inspector and timeline use the bund
 | Netfilter / iptables | Explicit                       | Bare or Syslog-wrapped LOG fields including IN, OUT, SRC, DST and PROTO. No inferred verdict.                                                                                             |
 | HAProxy HTTP         | Explicit                       | Standard `option httplog`, optional captured headers and supported Syslog wrappers. Offset-free request times stay undated.                                                               |
 | ModSecurity audit    | Explicit                       | Native 2.x serial transactions from A through matching Z. No JSON audit, concurrent directories or arbitrary multiline grouping.                                                          |
+| Windows EVTX         | Auto or explicit               | Standalone Windows Event Log exports. Use regular import. The inspector shows the record ID, Windows event fields, decoded XML and source SHA-256.                                        |
 | Local profile        | Explicit saved revision        | Full-line Rust regex with named captures. Single-line text only.                                                                                                                          |
 
 **Parsed** means the reader accepted the record, including plain text without extracted fields. **Partial** keeps recoverable fields when validation or framing fails. **Unparsed** retains the original record when the reader cannot interpret it. Warnings count independently. Even a Parsed line can carry an encoding warning. Parsing status establishes neither reliability nor incident severity.
 
 The JSON reader accepts explicit offsets or integer epoch milliseconds in `timestamp_ms`. It never guesses units for a numeric `timestamp`. See [access and JSON date rules](docs/mvp-1-formats.md), [security reader contracts](docs/mvp-2-formats.md) and [profile limits](docs/delivery-4-acceptance.md).
+
+### Inspect a Windows event
+
+Choose **Auto detect** or **Windows EVTX**, then import a local `.evtx` export. Open an event and use **Filter by attribute Provider** and **Filter by attribute Event ID** to match both fields. The inspector identifies the binary record by its EVTX record ID and source SHA-256. The **Event XML** tab shows the decoded representation. Keep the original file to verify the binary evidence.
+
+Saved cases retain the decoded XML and source identity. The CSV and JSON Lines exports retain the event fields and record ID. Select **Include raw evidence** to add the decoded XML. This reader supports complete files, with no compressed or checkpointed EVTX import, deleted-record recovery or localized message rendering. An unreadable record, invalid file or cancellation rolls back the import. See the [Delivery 7 acceptance guide](docs/delivery-7-acceptance.md).
 
 <details>
 <summary>Preview a custom reader for an application log</summary>

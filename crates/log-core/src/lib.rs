@@ -1,4 +1,5 @@
 pub mod engine;
+mod evtx;
 pub mod parser;
 pub mod query;
 mod records;
