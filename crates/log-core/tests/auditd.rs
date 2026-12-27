@@ -49,6 +49,7 @@ fn groups_interleaved_records_and_retains_each_source_position_after_reopen() {
     let query = Query {
         parser: Some(ParserMode::Auditd),
         search: "needle".into(),
+        limit: PAGE_SIZE,
         ..Default::default()
     };
     let page = engine.query(&query).unwrap();
@@ -170,7 +171,16 @@ fn cancellation_and_oversized_groups_leave_previous_sources_intact() {
         Err(EngineError::RecordTooLong)
     ));
     assert_eq!(engine.case_summary().unwrap().sources.len(), 1);
-    assert_eq!(engine.query(&Query::default()).unwrap().total, 1);
+    assert_eq!(
+        engine
+            .query(&Query {
+                limit: PAGE_SIZE,
+                ..Default::default()
+            })
+            .unwrap()
+            .total,
+        1,
+    );
     engine
         .import(input.path(), ParserMode::Auditd, &flag, |_| {})
         .unwrap();
