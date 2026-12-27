@@ -470,6 +470,13 @@ test("the bottom inspector keeps the full table width and the selected row visib
   });
   await page.mouse.up();
   await expect(divider).toHaveAttribute("aria-valuenow", "55");
+  const expandedHeight = (await inspector.boundingBox())!.height;
+  await page.getByRole("button", { name: "Additional filters" }).click();
+  expect((await inspector.boundingBox())!.height).toBeLessThan(expandedHeight);
+  const footer = (await page.locator(".table-footer").boundingBox())!;
+  expect(footer.y + footer.height).toBeLessThan(
+    (await divider.boundingBox())!.y + 1,
+  );
   await expect
     .poll(() =>
       row.evaluate((element) => {

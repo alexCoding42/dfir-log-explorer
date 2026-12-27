@@ -739,7 +739,9 @@ export function App({ bridge }: { bridge: Bridge }) {
         )}
         {view === "Explore" &&
           (source ? (
-            <div className="explorer-workspace">
+            <div
+              className={`explorer-workspace${detail ? " with-inspector" : ""}`}
+            >
               <div className="explorer-main">
                 <section className="explorer-card">
                   <LogFilterBar

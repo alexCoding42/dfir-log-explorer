@@ -4,6 +4,17 @@ const MIN_HEIGHT = 25;
 const MAX_HEIGHT = 55;
 const KEYBOARD_STEP = 5;
 
+function measureDock(dock: HTMLDivElement | null) {
+  const workspace = dock?.parentElement;
+  if (!dock || !workspace) return null;
+  const { paddingTop, paddingBottom } = getComputedStyle(workspace);
+  const area =
+    workspace.clientHeight - parseFloat(paddingTop) - parseFloat(paddingBottom);
+  return area > 0
+    ? { area, height: (dock.getBoundingClientRect().height / area) * 100 }
+    : null;
+}
+
 export function InspectorDock({
   height,
   onResize,
@@ -30,11 +41,12 @@ export function InspectorDock({
         aria-valuemin={MIN_HEIGHT}
         aria-valuemax={MAX_HEIGHT}
         aria-valuenow={Math.round(height)}
-        aria-valuetext={`${Math.round(height)} percent of workspace height`}
+        aria-valuetext={`Preferred height: ${Math.round(height)} percent of workspace`}
         onPointerDown={(event) => {
-          const area = dock.current?.parentElement?.clientHeight;
-          if (!area || event.button !== 0 || !event.isPrimary) return;
-          drag.current = { y: event.clientY, height, area };
+          if (event.button !== 0 || !event.isPrimary) return;
+          const size = measureDock(dock.current);
+          if (!size) return;
+          drag.current = { y: event.clientY, ...size };
           event.currentTarget.focus({ preventScroll: true });
           event.currentTarget.setPointerCapture(event.pointerId);
         }}
@@ -53,10 +65,11 @@ export function InspectorDock({
         onKeyDown={(event) => {
           switch (event.key) {
             case "ArrowUp":
-              resize(height + KEYBOARD_STEP);
-              break;
             case "ArrowDown":
-              resize(height - KEYBOARD_STEP);
+              resize(
+                Math.round(measureDock(dock.current)?.height ?? height) +
+                  (event.key === "ArrowUp" ? KEYBOARD_STEP : -KEYBOARD_STEP),
+              );
               break;
             case "Home":
               resize(MIN_HEIGHT);

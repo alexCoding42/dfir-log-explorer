@@ -567,6 +567,13 @@ kbd {
   min-height: 0;
   gap: 10px;
 }
+/* The dock yields space to the filter controls and the table's minimum height. */
+.with-inspector .explorer-main {
+  min-height: min-content;
+}
+.with-inspector .table-shell {
+  contain: size;
+}
 .source-header {
   display: flex;
   align-items: center;
@@ -1367,7 +1374,7 @@ kbd {
 .inspector-dock {
   display: flex;
   flex-direction: column;
-  flex: none;
+  flex: 0 1 auto;
   min-height: 0;
 }
 .inspector-divider {
