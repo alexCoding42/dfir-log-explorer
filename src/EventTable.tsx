@@ -23,8 +23,9 @@ import {
 } from "lucide-react";
 import { displayTimestamp, formatBytes } from "./format";
 import { ParsingStatusBadge } from "./ParsingStatusBadge";
+import { literalSearch, SearchHighlight } from "./SearchHighlight";
 import { usePreference, readPreference } from "./preferences";
-import type { EventRow, SortField, SourceSummary } from "./types";
+import type { EventRow, SearchField, SortField, SourceSummary } from "./types";
 const columnOptions: { key: SortField; label: string; size: number }[] = [
   { key: "sourceId", label: "Source", size: 200 },
   { key: "lineNumber", label: "Line", size: 64 },
@@ -68,6 +69,8 @@ interface Props {
   onSelect: (row: EventRow) => void;
   loading: boolean;
   filtered: boolean;
+  search: string;
+  searchField: SearchField;
   sortBy: SortField;
   descending: boolean;
   onSort: (key: SortField) => void;
@@ -80,6 +83,8 @@ export function EventTable({
   onSelect,
   loading,
   filtered,
+  search,
+  searchField,
   sortBy,
   descending,
   onSort,
@@ -107,6 +112,7 @@ export function EventTable({
     validColumns,
   );
   const hasEvtx = sources.some((source) => source.parserMode === "evtx");
+  const pattern = useMemo(() => literalSearch(search), [search]);
   const columns = useMemo<ColumnDef<EventRow>[]>(
     () =>
       columnOptions.map((c) => ({
@@ -125,6 +131,18 @@ export function EventTable({
             c.key === "lineNumber" && row.original.parser === "evtx"
               ? String(row.original.jsonFields?.["evtx.recordId"] ?? "—")
               : getValue<string | number | null>();
+          const highlight =
+            searchField === "all"
+              ? c.key === "preview" || c.key === "timestamp"
+              : searchField === "raw"
+                ? c.key === "preview"
+                : searchField === c.key;
+          const render = (text: string | number) =>
+            highlight && pattern ? (
+              <SearchHighlight text={text} pattern={pattern} />
+            ) : (
+              text
+            );
           if (c.key === "sourceId")
             return (
               <span
@@ -145,15 +163,26 @@ export function EventTable({
                 className="mono"
                 title={value === null ? undefined : String(value)}
               >
-                {displayTimestamp(value as string | null)}
+                {render(
+                  highlight &&
+                    pattern &&
+                    value !== null &&
+                    String(value).search(pattern) >= 0
+                    ? value
+                    : displayTimestamp(value as string | null),
+                )}
               </span>
             );
           if (c.key === "status")
-            return <span className="http-code">{value ?? "—"}</span>;
+            return <span className="http-code">{render(value ?? "—")}</span>;
           if (c.key === "responseBytes")
             return (
               <span className="mono">
-                {value === null ? "—" : formatBytes(value as number)}
+                {value === null
+                  ? "—"
+                  : highlight && pattern
+                    ? render(value)
+                    : formatBytes(value as number)}
               </span>
             );
           return (
@@ -167,12 +196,12 @@ export function EventTable({
               }
               title={value === null ? undefined : String(value)}
             >
-              {value ?? "—"}
+              {render(value ?? "—")}
             </span>
           );
         },
       })),
-    [sources, hasEvtx],
+    [sources, hasEvtx, pattern, searchField],
   );
   const table = useReactTable({
     data: rows,

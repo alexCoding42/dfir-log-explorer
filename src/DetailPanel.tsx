@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Copy,
@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { displayTimestamp } from "./format";
 import { ParsingStatusBadge } from "./ParsingStatusBadge";
+import { literalSearch, SearchHighlight } from "./SearchHighlight";
 import type {
   EventDetail,
   FieldFilter,
@@ -32,6 +33,8 @@ const auditAttributeLabels: Record<string, string> = {
 };
 export function DetailPanel({
   detail,
+  search,
+  searchField,
   source,
   onClose,
   onFilter,
@@ -43,6 +46,8 @@ export function DetailPanel({
   disabled,
 }: {
   detail: EventDetail;
+  search: string;
+  searchField: SearchField;
   source: SourceSummary;
   onClose: () => void;
   onFilter: (filter: FieldFilter) => void;
@@ -55,13 +60,27 @@ export function DetailPanel({
 }) {
   const isEvtx = detail.parser === "evtx";
   const isAudit = detail.parser === "auditd";
-  const [tab, setTab] = useState<Tab>(isAudit ? "Raw Log" : "Details");
+  const evidence = detail.decodedXml ?? detail.raw;
+  const pattern = useMemo(() => literalSearch(search), [search]);
+  const rawPattern =
+    searchField === "all" || searchField === "raw" ? pattern : null;
+  const [selection, setSelection] = useState<{
+    eventId: number;
+    tab: Tab;
+  } | null>(null);
+  const tab =
+    selection && (!search || selection.eventId === detail.id)
+      ? selection.tab
+      : (rawPattern && evidence.search(rawPattern) >= 0) || (isAudit && !search)
+        ? "Raw Log"
+        : "Details";
+  const setTab = (next: Tab) => setSelection({ eventId: detail.id, tab: next });
+  const content = useRef<HTMLDivElement>(null);
   const [message, setMessage] = useState("");
   const recordId = String(
     detail.jsonFields?.["evtx.recordId"] ?? "Unavailable",
   );
   const auditId = detail.jsonFields?.["audit.id"];
-  const evidence = detail.decodedXml ?? detail.raw;
   const attributes = isEvtx
     ? Object.keys(windowsAttributeLabels).map((key): [string, unknown] => [
         key,
@@ -71,6 +90,17 @@ export function DetailPanel({
   useEffect(() => {
     setMessage("");
   }, [detail.id]);
+  useLayoutEffect(() => {
+    const pane = content.current;
+    if (!pane || tab !== "Raw Log" || !rawPattern) return;
+    const first = pane.querySelector("mark.search-match");
+    if (!first) return;
+    const bounds = first.getBoundingClientRect();
+    const viewport = pane.getBoundingClientRect();
+    if (bounds.top < viewport.top || bounds.bottom > viewport.bottom) {
+      pane.scrollTop += bounds.top - viewport.top - 10;
+    }
+  }, [detail, rawPattern, tab]);
   const fields: {
     key: SearchField;
     label: string;
@@ -142,14 +172,19 @@ export function DetailPanel({
                 <span className="mono">
                   Line {line.lineNumber} · byte offset {line.byteOffset}
                 </span>
-                <pre className="raw-event">{line.text || " "}</pre>
+                <pre className="raw-event">
+                  <SearchHighlight
+                    text={line.text || " "}
+                    pattern={rawPattern}
+                  />
+                </pre>
               </li>
             ))}
           </ol>
         </>
       ) : (
         <pre className="raw-event" tabIndex={0}>
-          {evidence}
+          <SearchHighlight text={evidence} pattern={rawPattern} />
         </pre>
       )}
       {!isEvtx && !isAudit && detail.raw === "" && (
@@ -263,6 +298,7 @@ export function DetailPanel({
       </div>
       <div
         className="inspector-content"
+        ref={content}
         id="inspector-content"
         role="tabpanel"
         aria-labelledby={`tab-${tab.replaceAll(" ", "-")}`}
@@ -282,45 +318,59 @@ export function DetailPanel({
               Extracted fields <span>{available.length}</span>
             </h3>
             <dl className="field-list">
-              {visibleFields.map((field) => (
-                <div key={field.key}>
-                  <dt>{field.label}</dt>
-                  <dd>
-                    <span>
-                      {field.key === "timestamp"
-                        ? displayTimestamp(field.value as string | null)
-                        : (field.value ?? "—")}
-                    </span>
-                    {field.value !== null && (
-                      <div className="field-actions">
-                        <button
-                          className="icon-button"
-                          aria-label={`Copy ${field.label}`}
-                          onClick={() => void copy(String(field.value))}
-                        >
-                          <Copy size={12} />
-                        </button>
-                        <button
-                          className="icon-button"
-                          aria-label={`Filter by ${field.label}`}
-                          disabled={
-                            disabled || String(field.value).length > 4096
-                          }
-                          title="Match this complete field value"
-                          onClick={() =>
-                            onFilter({
-                              field: field.key,
-                              value: String(field.value),
-                            })
-                          }
-                        >
-                          <Filter size={12} />
-                        </button>
-                      </div>
-                    )}
-                  </dd>
-                </div>
-              ))}
+              {visibleFields.map((field) => {
+                const fieldPattern =
+                  searchField === field.key ||
+                  (searchField === "all" && field.key === "timestamp")
+                    ? pattern
+                    : null;
+                const text =
+                  field.key === "timestamp" &&
+                  !(
+                    fieldPattern &&
+                    field.value !== null &&
+                    String(field.value).search(fieldPattern) >= 0
+                  )
+                    ? displayTimestamp(field.value as string | null)
+                    : (field.value ?? "—");
+                return (
+                  <div key={field.key}>
+                    <dt>{field.label}</dt>
+                    <dd>
+                      <span>
+                        <SearchHighlight text={text} pattern={fieldPattern} />
+                      </span>
+                      {field.value !== null && (
+                        <div className="field-actions">
+                          <button
+                            className="icon-button"
+                            aria-label={`Copy ${field.label}`}
+                            onClick={() => void copy(String(field.value))}
+                          >
+                            <Copy size={12} />
+                          </button>
+                          <button
+                            className="icon-button"
+                            aria-label={`Filter by ${field.label}`}
+                            disabled={
+                              disabled || String(field.value).length > 4096
+                            }
+                            title="Match this complete field value"
+                            onClick={() =>
+                              onFilter({
+                                field: field.key,
+                                value: String(field.value),
+                              })
+                            }
+                          >
+                            <Filter size={12} />
+                          </button>
+                        </div>
+                      )}
+                    </dd>
+                  </div>
+                );
+              })}
             </dl>
             {attributes.length > 0 && (
               <>
@@ -351,7 +401,21 @@ export function DetailPanel({
                       <div key={key}>
                         <dt>{label}</dt>
                         <dd>
-                          <span>{text}</span>
+                          <span>
+                            <SearchHighlight
+                              text={text ?? ""}
+                              pattern={
+                                scalar &&
+                                (searchField === "all" ||
+                                  (searchField === "evtxProvider" &&
+                                    key === "evtx.provider") ||
+                                  (searchField === "evtxEventId" &&
+                                    key === "evtx.eventId"))
+                                  ? pattern
+                                  : null
+                              }
+                            />
+                          </span>
                           {scalar && (
                             <div className="field-actions">
                               <button

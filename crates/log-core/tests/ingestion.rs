@@ -134,7 +134,10 @@ fn queries_search_beyond_previews_and_source_changes_roll_back() {
         .unwrap();
     let page = engine.query(&query("needle")).unwrap();
     assert_eq!(page.total, 1);
-    assert!(!page.rows[0].preview.contains("needle"));
+    assert!(page.rows[0].preview.contains("needle"));
+    assert!(page.rows[0].preview.starts_with('…'));
+    let default_page = engine.query(&query("")).unwrap();
+    assert_eq!(default_page.rows[0].preview, "a".repeat(240));
     assert!(engine.detail(1).unwrap().raw.ends_with("needle"));
     let changing = source(b"original source\n");
     let result = engine.import(

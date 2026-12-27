@@ -331,12 +331,26 @@ export function createFixtureBridge(fixture: {
                 : 0;
         return (query.descending ? -cmp : cmp) || a.id - b.id;
       });
+      const rawSearch =
+        query.searchField === "raw" ||
+        query.searchField === "all" ||
+        query.searchField === undefined;
+      const preview = (raw: string) => {
+        if (!rawSearch || !query.search) return raw.slice(0, 240);
+        const first = raw.toLowerCase().indexOf(query.search.toLowerCase());
+        const start =
+          first > Math.max(16, 240 - query.search.length) ? first - 16 : 0;
+        return (
+          (start ? "…" : "") +
+          raw.slice(start, start + Math.max(240, query.search.length + 16))
+        );
+      };
       return {
         rows: rows
           .slice(query.offset, query.offset + query.limit)
           .map((row) => ({
             ...row,
-            preview: row.raw.slice(0, 240),
+            preview: preview(row.raw),
             path: row.path?.slice(0, 240) ?? null,
             referrer: row.referrer?.slice(0, 240) ?? null,
             userAgent: row.userAgent?.slice(0, 240) ?? null,

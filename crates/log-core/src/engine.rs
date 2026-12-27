@@ -1137,11 +1137,37 @@ impl Engine {
             } else {
                 "LAST, id ASC"
             };
+            let mut page_values = Vec::new();
+            // Keep the usual prefix when it already contains the full hit.
+            // Fetch only a small window for matches farther into the evidence.
+            let columns = if !query.search.is_empty()
+                && matches!(
+                    query.search_field,
+                    crate::SearchField::All | crate::SearchField::Raw
+                ) {
+                const CONTEXT: usize = 16;
+                let length = query.search.chars().count();
+                let width = 240.max(length + CONTEXT);
+                let last_visible_start = (CONTEXT + 1).max(241usize.saturating_sub(length));
+                page_values.extend([
+                    Value::Text(query.search.clone()),
+                    Value::Text(query.search.clone()),
+                ]);
+                LIST_COLUMNS.replacen(
+                    "substring(message, 1, 240)",
+                    &format!("CASE WHEN strpos(lower(message), lower(?)) > {last_visible_start}
+                         THEN '…' || substring(message, strpos(lower(message), lower(?)) - {CONTEXT}, {width})
+                         ELSE substring(message, 1, {width}) END"),
+                    1,
+                )
+            } else {
+                LIST_COLUMNS.to_string()
+            };
             let mut statement = self.connection()?.prepare(&format!(
-                "SELECT {LIST_COLUMNS} FROM events WHERE {predicate} ORDER BY {} {direction} NULLS {tie} LIMIT ? OFFSET ?",
+                "SELECT {columns} FROM events WHERE {predicate} ORDER BY {} {direction} NULLS {tie} LIMIT ? OFFSET ?",
                 query.sort_by.sql()
             ))?;
-            let mut page_values = values;
+            page_values.extend(values);
             page_values.push(Value::BigInt(limit as i64));
             page_values.push(Value::BigInt(offset as i64));
             let mut rows = statement

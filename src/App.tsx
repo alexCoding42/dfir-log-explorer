@@ -870,6 +870,8 @@ export function App({ bridge }: { bridge: Bridge }) {
                   />
                   <EventTable
                     ref={eventTable}
+                    search={debouncedSearch}
+                    searchField={scope}
                     sources={caseInfo.sources}
                     rows={page.rows}
                     selectedId={detail?.id ?? null}
@@ -927,6 +929,8 @@ export function App({ bridge }: { bridge: Bridge }) {
                 >
                   <DetailPanel
                     detail={detail}
+                    search={debouncedSearch}
+                    searchField={scope}
                     source={
                       caseInfo.sources.find((s) => s.id === detail.sourceId) ??
                       source

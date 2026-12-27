@@ -1266,6 +1266,11 @@ kbd {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.search-match {
+  color: #201600;
+  background: #f7cf67;
+  border-radius: 2px;
+}
 .line-number {
   color: var(--faint);
   font: 10px var(--font-mono);
