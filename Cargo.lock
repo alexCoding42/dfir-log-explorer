@@ -849,10 +849,12 @@ dependencies = [
 name = "dfir-log-core"
 version = "0.6.0"
 dependencies = [
+ "cc",
  "chrono",
  "duckdb",
  "evtx",
  "flate2",
+ "libduckdb-sys",
  "regex",
  "roxmltree",
  "serde",

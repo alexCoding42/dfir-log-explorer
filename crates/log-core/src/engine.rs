@@ -1,8 +1,8 @@
 use crate::{
-    parse_line, query::statistics, ParseStatus, ParsedFields, ParserMode, ProfileRevision,
-    ProfileSelection, Query, Statistics,
+    case_connection::CaseConnection, parse_line, query::statistics, ParseStatus, ParsedFields,
+    ParserMode, ProfileRevision, ProfileSelection, Query, Statistics,
 };
-use duckdb::{params, params_from_iter, types::Value, Config, Connection};
+use duckdb::{params, params_from_iter, types::Value, Connection};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -199,7 +199,7 @@ type StatisticsCache = std::collections::VecDeque<(String, Vec<Value>, Statistic
 pub struct Engine {
     statistics_cache: std::cell::RefCell<StatisticsCache>,
     page_cache: std::cell::RefCell<std::collections::VecDeque<(String, QueryPage)>>,
-    connection: Option<Connection>,
+    connection: Option<CaseConnection>,
     _storage: Option<TempDir>,
     database_path: PathBuf,
     case_name: String,
@@ -239,15 +239,13 @@ impl Engine {
     }
 
     pub(crate) fn connection(&self) -> Result<&Connection, EngineError> {
-        self.connection.as_ref().ok_or(EngineError::CaseUnavailable)
+        self.connection
+            .as_deref()
+            .ok_or(EngineError::CaseUnavailable)
     }
 
-    fn connect(path: &Path) -> Result<Connection, EngineError> {
-        let config = Config::default()
-            .enable_external_access(false)?
-            .max_memory("512MB")?
-            .threads(2)?;
-        let connection = Connection::open_with_flags(path, config)?;
+    fn connect(path: &Path) -> Result<CaseConnection, EngineError> {
+        let connection = CaseConnection::open(path)?;
         connection.execute_batch(
             "SET autoinstall_known_extensions = false;
             SET autoload_known_extensions = false; SET allow_community_extensions = false;

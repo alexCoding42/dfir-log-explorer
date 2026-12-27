@@ -17,3 +17,10 @@ evtx = { version = "=0.18.0", default-features = false }
 roxmltree = "0.21"
 tempfile = "3"
 thiserror = "2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The build script needs the headers from the same DuckDB build that is linked.
+libduckdb-sys = "=1.10506.0"
+
+[build-dependencies]
+cc = "1"
