@@ -365,6 +365,11 @@ test("themes, navigation, evidence, inspector closure and desktop dimensions", a
   await page
     .getByRole("button", { name: "Expand sidebar", exact: true })
     .click();
+  const sidebar = page.getByRole("complementary", {
+    name: "Workspace navigation",
+  });
+  await expect(sidebar.getByText("WORKSPACE", { exact: true })).toBeVisible();
+  await expect(sidebar.getByText(/Delivery \d/)).toHaveCount(0);
   await page
     .getByRole("button", { name: "Collapse sidebar", exact: true })
     .click();

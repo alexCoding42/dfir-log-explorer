@@ -140,13 +140,6 @@ kbd {
 .workspace-label {
   margin-bottom: 12px;
 }
-.version-tag {
-  letter-spacing: 0.3px;
-  font-size: 8px;
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  padding: 1px 4px;
-}
 .sidebar nav {
   display: flex;
   flex-direction: column;
