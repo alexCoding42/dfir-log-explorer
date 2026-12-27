@@ -308,6 +308,7 @@ fn bad_evtx_and_cancellation_leave_no_partial_source() {
     for invalid in [
         &good[..good.len() - 1],
         &fixture("workstation-test", true),
+        b"ElfFile\0",
         b"not EVTX",
     ] {
         fs::write(&path, invalid).unwrap();
