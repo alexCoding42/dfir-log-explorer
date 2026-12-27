@@ -12,8 +12,9 @@ wevtutil epl Application $fixture "/q:*[System[Provider[@Name='$provider']]]"
 if ($LASTEXITCODE -ne 0) { throw 'Cannot export the synthetic Windows events.' }
 
 $events = @(Get-WinEvent -Path $fixture -Oldest | ForEach-Object {
+    $xml = [xml]$_.ToXml()
     @{
-        recordId = [string]$_.RecordId
+        xmlRecordId = [string]$xml.Event.System.EventRecordID
         eventId = $_.Id
         provider = $_.ProviderName
         channel = $_.LogName
@@ -26,5 +27,5 @@ ConvertTo-Json -InputObject $events -Compress | Set-Content -Path $oracle -Encod
 
 $env:DFIR_EVTX_ORACLE_FILE = $fixture
 $env:DFIR_EVTX_ORACLE_JSON = $oracle
-cargo test -p dfir-log-core --test evtx --release --locked --target x86_64-pc-windows-msvc windows_export_matches_windows_event_log -- --ignored
+cargo test --workspace --release --locked --target x86_64-pc-windows-msvc windows_export_matches_windows_event_log -- --ignored
 if ($LASTEXITCODE -ne 0) { throw 'EVTX import differs from Windows Event Log.' }

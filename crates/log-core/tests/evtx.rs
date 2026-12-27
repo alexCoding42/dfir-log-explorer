@@ -30,14 +30,23 @@ fn windows_export_matches_windows_event_log() {
             ..Default::default()
         })
         .unwrap();
+    let mut record_ids = std::collections::BTreeSet::new();
+    let mut event_ids = std::collections::BTreeSet::new();
     for row in page.rows {
         let detail = engine.detail(row.id).unwrap();
         let fields = detail.event.fields.json_fields.unwrap();
-        let record_id = fields["evtx.recordId"].as_str().unwrap();
+        let record_id = fields["evtx.recordId"]
+            .as_str()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap();
+        assert!(record_ids.insert(record_id), "Duplicate binary record ID");
+        let event_id = fields["evtx.eventId"].as_u64().unwrap();
+        assert!(event_ids.insert(event_id), "Duplicate synthetic event ID");
         let expected = reference
             .iter()
-            .find(|event| event["recordId"] == record_id)
-            .unwrap();
+            .find(|event| event["eventId"] == event_id)
+            .unwrap_or_else(|| panic!("Unexpected synthetic event ID {event_id}"));
         for (attribute, oracle) in [
             ("evtx.eventId", "eventId"),
             ("evtx.provider", "provider"),
@@ -50,10 +59,22 @@ fn windows_export_matches_windows_event_log() {
             detail.event.fields.timestamp_ms,
             expected["timestampMs"].as_i64()
         );
-        assert!(detail
-            .decoded_xml
-            .unwrap()
-            .contains("DFIR Log Explorer synthetic EVTX"));
+        let xml = detail.decoded_xml.unwrap();
+        let document = roxmltree::Document::parse(&xml).unwrap();
+        let xml_record_id = document
+            .root_element()
+            .children()
+            .find(|node| node.has_tag_name((EVENT_NS, "System")))
+            .and_then(|system| {
+                system
+                    .children()
+                    .find(|node| node.has_tag_name((EVENT_NS, "EventRecordID")))
+            })
+            .and_then(|node| node.text())
+            .unwrap_or_default();
+        // The export's physical record ID and the original XML record ID can differ.
+        assert_eq!(expected["xmlRecordId"], xml_record_id);
+        assert!(xml.contains(&format!("DFIR Log Explorer synthetic EVTX {event_id}")));
     }
 }
 
