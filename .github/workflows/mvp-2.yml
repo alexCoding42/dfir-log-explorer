@@ -65,7 +65,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev patchelf
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev patchelf \
+            at-spi2-core dbus-x11 gir1.2-atspi-2.0 libxtst6 python3-gi xauth xvfb
       - run: npm ci
       - run: cargo fmt --all --check
       - run: npm run build
@@ -76,6 +77,13 @@ jobs:
         run: ./tests/windows_evtx.ps1
       - run: cargo clippy --workspace --all-targets --release --locked --target ${{ matrix.target }} -- -D warnings
       - run: npm run desktop:build -- --bundles ${{ matrix.bundles }} --target ${{ matrix.target }}
+      - name: Verify Linux packaged desktop
+        if: runner.os == 'Linux'
+        timeout-minutes: 4
+        run: |
+          package_dir=$(mktemp -d)
+          dpkg-deb --extract target/${{ matrix.target }}/release/bundle/deb/*.deb "$package_dir"
+          xvfb-run -a dbus-run-session -- /usr/bin/python3 tests/linux_desktop.py "$package_dir/usr/bin/dfir-log-explorer"
       - name: Verify Windows user installation
         if: runner.os == 'Windows'
         shell: pwsh
