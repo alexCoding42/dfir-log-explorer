@@ -88,7 +88,7 @@ export interface EventRow {
   path: string | null;
   protocol: string | null;
   status: number | null;
-  responseBytes: number | null;
+  responseBytes: number | string | null;
   referrer: string | null;
   userAgent: string | null;
   parseError: string | null;

@@ -13,6 +13,8 @@ use std::{
 use tauri::{ipc::Channel, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
+mod ipc_events;
+
 struct AppState {
     engine: Arc<Mutex<Option<Engine>>>,
     selected: Arc<Mutex<Option<PathBuf>>>,
@@ -132,7 +134,10 @@ fn cancel_import(state: State<'_, AppState>) {
 }
 
 #[tauri::command]
-async fn query_events(query: Query, state: State<'_, AppState>) -> Result<QueryPage, String> {
+async fn query_events(
+    query: Query,
+    state: State<'_, AppState>,
+) -> Result<ipc_events::EventReply<QueryPage>, String> {
     if state.busy.load(Ordering::Acquire) {
         return Err("Wait for the import to finish.".into());
     }
@@ -145,13 +150,17 @@ async fn query_events(query: Query, state: State<'_, AppState>) -> Result<QueryP
             .ok_or_else(lock_error)?
             .query(&query)
             .map_err(|error| error.to_string())
+            .and_then(ipc_events::page)
     })
     .await
     .map_err(|_| lock_error())?
 }
 
 #[tauri::command]
-async fn event_detail(id: u64, state: State<'_, AppState>) -> Result<EventDetail, String> {
+async fn event_detail(
+    id: u64,
+    state: State<'_, AppState>,
+) -> Result<ipc_events::EventReply<EventDetail>, String> {
     if state.busy.load(Ordering::Acquire) {
         return Err("Wait for the import to finish.".into());
     }
@@ -164,6 +173,7 @@ async fn event_detail(id: u64, state: State<'_, AppState>) -> Result<EventDetail
             .ok_or_else(lock_error)?
             .detail(id)
             .map_err(|error| error.to_string())
+            .and_then(ipc_events::detail)
     })
     .await
     .map_err(|_| lock_error())?

@@ -13,7 +13,7 @@ export function VolumeTools({
 }: {
   bridge: Bridge;
   info: CaseSummary;
-  query: Query;
+  query: Query | null;
   disabled: boolean;
   onStart: () => void;
   onBusy: (busy: boolean) => void;
@@ -56,7 +56,7 @@ export function VolumeTools({
     }
   }
   async function exportResults() {
-    if (!bridge.exportResults) return;
+    if (!bridge.exportResults || !query) return;
     onBusy(true);
     setExporting(true);
     setCount(0);
@@ -140,7 +140,7 @@ export function VolumeTools({
           )}
           <button
             className="secondary-button"
-            disabled={disabled || !info.sources.length}
+            disabled={disabled || !info.sources.length || !query}
             onClick={() => void exportResults()}
           >
             Export filtered results…

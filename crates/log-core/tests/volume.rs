@@ -158,6 +158,59 @@ fn resume_after_reopening_is_lossless_and_invisible_until_publication() {
     }
 }
 #[test]
+fn resumable_import_keeps_verified_checkpoints_when_the_source_grows() {
+    let directory = tempfile::tempdir().unwrap();
+    let case = directory.path().join("case.dfir");
+    let raw = b"original event\n".repeat(12_000);
+    let input = source(&raw);
+    let mut engine = Engine::new().unwrap();
+    engine.save_case(&case).unwrap();
+    let mut appended = false;
+    let cancel = AtomicBool::new(false);
+    let result = engine.import_resumable(input.path(), ParserMode::Text, None, &cancel, |_| {
+        if !appended {
+            std::fs::OpenOptions::new()
+                .append(true)
+                .open(input.path())
+                .unwrap()
+                .write_all(b"later event\n")
+                .unwrap();
+            appended = true;
+        }
+    });
+    assert!(matches!(result, Err(EngineError::SourceChanged)));
+    assert!(engine.case_summary().unwrap().sources.is_empty());
+    assert_eq!(
+        engine.pending_import().unwrap().unwrap().events,
+        CHECKPOINT_EVENTS
+    );
+
+    std::fs::write(input.path(), &raw).unwrap();
+    drop(engine);
+    let mut engine = Engine::open_case(&case).unwrap();
+    let summary = engine
+        .import_resumable(input.path(), ParserMode::Text, None, &cancel, |_| {})
+        .unwrap();
+    use sha2::{Digest, Sha256};
+    assert_eq!(summary.total_events, 12_000);
+    assert_eq!(summary.sha256, format!("{:x}", Sha256::digest(&raw)));
+    assert_eq!(
+        engine.detail(CHECKPOINT_EVENTS + 1).unwrap().raw,
+        "original event"
+    );
+    assert_eq!(
+        engine
+            .query(&Query {
+                search: "later event".into(),
+                ..query()
+            })
+            .unwrap()
+            .total,
+        0
+    );
+}
+
+#[test]
 fn changed_source_is_rejected_and_discard_preserves_completed_sources() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("case.dfir");
@@ -274,6 +327,42 @@ fn export_is_filtered_full_fidelity_all_pages_and_atomic() {
     assert!(!csv_text.contains("\"\"raw\"\""));
     assert_eq!(e.query(&query()).unwrap().total, 601);
 }
+#[test]
+fn metadata_only_export_preserves_multiline_ranges_and_raw_sort_order() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("metadata.jsonl");
+    let input = source(b"--z-A--\nfirst\n--z-Z--\n--a-A--\nsecond\n--a-Z--\n");
+    let mut engine = Engine::new().unwrap();
+    let cancel = AtomicBool::new(false);
+    engine
+        .import(input.path(), ParserMode::Modsecurity, &cancel, |_| {})
+        .unwrap();
+    let query = Query {
+        sort_by: SortField::Preview,
+        ..query()
+    };
+    engine
+        .export(
+            &query,
+            ExportFormat::JsonLines,
+            false,
+            &path,
+            &cancel,
+            |_| {},
+        )
+        .unwrap();
+    let output = std::fs::read_to_string(path).unwrap();
+    let events: Vec<Value> = output
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(events[0]["event"]["lineNumber"], 4);
+    assert_eq!(events[0]["event"]["endLineNumber"], 6);
+    assert_eq!(events[1]["event"]["lineNumber"], 1);
+    assert_eq!(events[1]["event"]["endLineNumber"], 3);
+    assert!(events.iter().all(|row| row["event"].get("raw").is_none()));
+}
+
 #[test]
 #[ignore = "subprocess worker used by abrupt_process_exit_recovers_checkpoint"]
 fn ingestion_subprocess_worker() {

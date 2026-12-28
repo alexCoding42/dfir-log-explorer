@@ -96,10 +96,14 @@ pub enum EngineError {
     EventNotFound,
     #[error("The selected file is not a supported DFIR case (schema version 1 required).")]
     UnsupportedCase,
+    #[error("The original line positions for this Linux Audit event are inconsistent.")]
+    InvalidAuditProvenance,
     #[error("A case already exists at this location. Choose a new filename; existing files are never overwritten.")]
     CaseExists,
     #[error("This case is already saved. Open it by its current filename.")]
     AlreadySaved,
+    #[error("The case was saved, but could not be opened. Open the saved file again to continue.")]
+    SavedCaseReopen,
     #[error("The case connection is unavailable after reopening local storage. The original case file is retained.")]
     CaseUnavailable,
 }
@@ -260,26 +264,7 @@ impl Engine {
             return Err(EngineError::NotRegularFile);
         }
         let connection = Self::connect(path)?;
-        let (version, name): (i32, String) = connection
-            .query_row("SELECT schema_version, name FROM case_meta", [], |row| {
-                Ok((row.get(0)?, row.get(1)?))
-            })
-            .map_err(|_| EngineError::UnsupportedCase)?;
-        if version != 1 {
-            return Err(EngineError::UnsupportedCase);
-        }
-        // Check required columns before replacing the active engine.
-        connection
-            .prepare("SELECT id, summary FROM sources")
-            .map_err(|_| EngineError::UnsupportedCase)?;
-        connection
-            .prepare(&format!(
-                "SELECT {LIST_COLUMNS}, json_fields, message, raw FROM events"
-            ))
-            .map_err(|_| EngineError::UnsupportedCase)?;
-        connection
-            .prepare("SELECT event_id, key, value FROM event_attributes")
-            .map_err(|_| EngineError::UnsupportedCase)?;
+        let name = validate_case_schema(&connection).map_err(|_| EngineError::UnsupportedCase)?;
         let has_json_attributes = connection.query_row(
             "SELECT EXISTS (SELECT 1 FROM event_attributes LIMIT 1)",
             [],
@@ -321,33 +306,37 @@ impl Engine {
         // checkpoint alone does not permit a second reader, so release it for
         // the snapshot, then restore the current case before propagating errors.
         drop(self.connection.take());
-        let copied = (|| -> Result<(), EngineError> {
-            std::io::copy(
-                &mut File::open(&self.database_path)?,
-                destination.as_file_mut(),
-            )?;
-            destination.as_file().sync_all()?;
-            destination.persist_noclobber(path).map_err(|error| {
-                if error.error.kind() == std::io::ErrorKind::AlreadyExists {
-                    EngineError::CaseExists
-                } else {
-                    EngineError::Io(error.error)
-                }
-            })?;
-            Ok(())
-        })();
+        let copied = File::open(&self.database_path)
+            .and_then(|mut source| std::io::copy(&mut source, destination.as_file_mut()));
         self.connection = Some(Self::connect(&self.database_path)?);
         copied?;
-        let mut saved = Self::open_case(path)?;
-        saved.case_name = path
+        let destination = destination.into_temp_path();
+        let staged = Self::open_case(&destination)?;
+        let case_name = path
             .file_stem()
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        saved
+        staged
             .connection()?
-            .execute("UPDATE case_meta SET name = ?", params![saved.case_name])?;
-        let summary = saved.case_summary()?;
+            .execute("UPDATE case_meta SET name = ?", params![case_name])?;
+        staged.connection()?.execute_batch("CHECKPOINT;")?;
+        drop(staged);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&destination)?
+            .sync_all()?;
+        destination.persist_noclobber(path).map_err(|error| {
+            if error.error.kind() == std::io::ErrorKind::AlreadyExists {
+                EngineError::CaseExists
+            } else {
+                EngineError::Io(error.error)
+            }
+        })?;
+        let saved = Self::open_case(path).map_err(|_| EngineError::SavedCaseReopen)?;
+        let summary = saved
+            .case_summary()
+            .map_err(|_| EngineError::SavedCaseReopen)?;
         *self = saved;
         Ok(summary)
     }
@@ -355,7 +344,7 @@ impl Engine {
     fn import_evtx(
         &mut self,
         path: &Path,
-        mut input: BufReader<File>,
+        input: BufReader<File>,
         identity: Option<(&str, &str)>,
         cancelled: &AtomicBool,
         mut progress: impl FnMut(ImportProgress),
@@ -373,9 +362,8 @@ impl Engine {
             })
         };
         report(0, 0);
-        let sha256 = crate::compression::digest_reader(&mut input, cancelled)?;
-        input.seek(SeekFrom::Start(0))?;
-        let mut parser = crate::evtx::reader(&mut input, total_bytes)?;
+        let (snapshot, sha256) = crate::compression::snapshot(input, total_bytes, cancelled)?;
+        let mut parser = crate::evtx::reader(BufReader::new(snapshot), total_bytes)?;
         let connection = self.connection()?;
         let source_id: i64 =
             connection.query_row("SELECT coalesce(max(id), 0) + 1 FROM sources", [], |row| {
@@ -504,13 +492,22 @@ impl Engine {
     pub fn case_summary(&self) -> Result<CaseSummary, EngineError> {
         let mut statement = self
             .connection()?
-            .prepare("SELECT summary FROM sources ORDER BY id")?;
+            .prepare("SELECT id, summary FROM sources ORDER BY id")?;
         let serialized = statement
-            .query_map([], |row| row.get::<_, String>(0))?
+            .query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?
             .collect::<Result<Vec<_>, _>>()?;
         let sources = serialized
             .iter()
-            .map(|value| serde_json::from_str(value).map_err(|_| EngineError::UnsupportedCase))
+            .map(|(id, value)| {
+                let source: SourceSummary =
+                    serde_json::from_str(value).map_err(|_| EngineError::UnsupportedCase)?;
+                if *id <= 0 || source.id != *id as u64 {
+                    return Err(EngineError::UnsupportedCase);
+                }
+                Ok(source)
+            })
             .collect::<Result<Vec<SourceSummary>, _>>()?;
         for source in &sources {
             match (&source.profile, source.parser_mode) {
@@ -626,14 +623,28 @@ impl Engine {
         if !std::fs::metadata(path)?.is_file() {
             return Err(EngineError::NotRegularFile);
         }
-        let original_metadata = std::fs::metadata(path)?;
+        let original = File::open(path)?;
+        let original_metadata = original.metadata()?;
+        if !original_metadata.is_file() {
+            return Err(EngineError::NotRegularFile);
+        }
+        let mut reader = BufReader::with_capacity(256 * 1024, original);
         let decoded = if mode == ParserMode::Evtx {
             None
         } else {
-            crate::compression::decode(path, cancelled, crate::MAX_DECODED_BYTES)?
+            crate::compression::decode(
+                &mut reader,
+                original_metadata.len(),
+                cancelled,
+                crate::MAX_DECODED_BYTES,
+            )?
         };
-        let compression = decoded.as_ref().map(|(_, info)| info.clone());
-        let path = decoded.as_ref().map_or(path, |(file, _)| file.path());
+        let compression = if let Some((file, info)) = decoded {
+            reader = BufReader::with_capacity(256 * 1024, file);
+            Some(info)
+        } else {
+            None
+        };
         let original_name = original_path
             .file_name()
             .unwrap_or_default()
@@ -641,27 +652,13 @@ impl Engine {
             .into_owned();
         let original_provenance = original_path.to_string_lossy().into_owned();
         let identity = identity.or(Some((&original_name, &original_provenance)));
-        let full_hash = if resumable {
-            Some(crate::compression::digest(path, cancelled)?)
-        } else {
-            None
-        };
         let compiled = profile
             .as_ref()
             .map(|p| p.definition.compile())
             .transpose()?;
-        if !std::fs::metadata(path)?.is_file() {
-            return Err(EngineError::NotRegularFile);
-        }
-        let file = File::open(path)?;
-        let before = file.metadata()?;
-        if !before.is_file() {
-            return Err(EngineError::NotRegularFile);
-        }
-        let total_bytes = before.len();
+        let total_bytes = reader.get_ref().metadata()?.len();
         let started = Instant::now();
         let mut last_progress = Instant::now();
-        let mut reader = BufReader::with_capacity(256 * 1024, file);
         let signature = reader.fill_buf()?;
         if mode == ParserMode::Evtx
             || (mode == ParserMode::Auto
@@ -697,6 +694,17 @@ impl Engine {
         if auditd && resumable {
             return Err(EngineError::UnsupportedAuditdOptions);
         }
+        let full_hash = if !resumable {
+            None
+        } else if compression.is_some() {
+            let digest = crate::compression::digest_reader(&mut reader, cancelled)?;
+            reader.rewind()?;
+            Some(digest)
+        } else {
+            let (snapshot, digest) = crate::compression::snapshot(reader, total_bytes, cancelled)?;
+            reader = BufReader::with_capacity(256 * 1024, snapshot);
+            Some(digest)
+        };
         let mut has_attributes = false;
         let mut buffer = Vec::with_capacity(4096);
         let mut pending = None;
@@ -775,7 +783,7 @@ impl Engine {
             unparsed = state.unparsed;
             text = state.text;
             warnings = state.warnings;
-            reader.seek(SeekFrom::Start(bytes_read))?;
+            self.verify_checkpoint_prefix(&mut reader, state, cancelled)?;
         }
         let events_table = if resumable {
             "ingestion_events"
@@ -983,10 +991,7 @@ impl Engine {
                 return Err(EngineError::Cancelled);
             }
             let after = reader.get_ref().metadata()?;
-            if bytes_read != total_bytes
-                || after.len() != total_bytes
-                || before.modified().ok() != after.modified().ok()
-            {
+            if bytes_read != total_bytes || after.len() != total_bytes {
                 return Err(EngineError::SourceChanged);
             }
             let original_after = std::fs::metadata(original_path)?;
@@ -995,11 +1000,12 @@ impl Engine {
             {
                 return Err(EngineError::SourceChanged);
             }
-            if resumable && Some(crate::compression::digest(path, cancelled)?) != full_hash {
-                return Err(EngineError::SourceChanged);
-            }
-            if let Some(info) = &compression {
-                if crate::compression::digest(original_path, cancelled)? != info.compressed_sha256 {
+            let expected_original = compression
+                .as_ref()
+                .map(|info| &info.compressed_sha256)
+                .or(full_hash.as_ref());
+            if let Some(expected) = expected_original {
+                if crate::compression::digest(original_path, cancelled)? != *expected {
                     return Err(EngineError::SourceChanged);
                 }
             }
@@ -1205,11 +1211,86 @@ impl Engine {
         let mut rows = statement.query(params![id as i64])?;
         let row = rows.next()?.ok_or(EngineError::EventNotFound)?;
         let raw_bytes: Vec<u8> = row.get(20)?;
-        Ok(event_detail(row, &raw_bytes)?)
+        event_detail(row, &raw_bytes)
     }
 }
 
-pub(crate) fn event_detail(row: &duckdb::Row<'_>, raw_bytes: &[u8]) -> duckdb::Result<EventDetail> {
+fn validate_case_schema(connection: &Connection) -> Result<String, EngineError> {
+    let required: &[(&str, &[(&str, &str)])] = &[
+        (
+            "case_meta",
+            &[("schema_version", "INTEGER"), ("name", "VARCHAR")],
+        ),
+        ("sources", &[("id", "BIGINT"), ("summary", "VARCHAR")]),
+        (
+            "event_attributes",
+            &[
+                ("event_id", "BIGINT"),
+                ("key", "VARCHAR"),
+                ("value", "VARCHAR"),
+            ],
+        ),
+        (
+            "events",
+            &[
+                ("id", "BIGINT"),
+                ("line_number", "BIGINT"),
+                ("byte_offset", "BIGINT"),
+                ("raw", "BLOB"),
+                ("message", "VARCHAR"),
+                ("parser", "VARCHAR"),
+                ("timestamp", "VARCHAR"),
+                ("timestamp_ms", "BIGINT"),
+                ("source_ip", "VARCHAR"),
+                ("method", "VARCHAR"),
+                ("path", "VARCHAR"),
+                ("protocol", "VARCHAR"),
+                ("status", "INTEGER"),
+                ("response_bytes", "BIGINT"),
+                ("referrer", "VARCHAR"),
+                ("user_agent", "VARCHAR"),
+                ("parse_error", "VARCHAR"),
+                ("parse_status", "VARCHAR"),
+                ("source_id", "BIGINT"),
+                ("json_fields", "VARCHAR"),
+            ],
+        ),
+    ];
+    let mut statement = connection.prepare(
+        "SELECT c.column_name, c.data_type
+         FROM information_schema.columns c
+         JOIN information_schema.tables t USING (table_catalog, table_schema, table_name)
+         WHERE c.table_catalog = current_database() AND c.table_schema = 'main'
+           AND c.table_name = ? AND t.table_type = 'BASE TABLE'",
+    )?;
+    for (table, columns) in required {
+        let actual = statement
+            .query_map(params![table], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<duckdb::Result<std::collections::HashMap<_, _>>>()?;
+        if columns
+            .iter()
+            .any(|(name, ty)| actual.get(*name).map(String::as_str) != Some(*ty))
+        {
+            return Err(EngineError::UnsupportedCase);
+        }
+    }
+    let mut statement = connection.prepare("SELECT schema_version, name FROM case_meta LIMIT 2")?;
+    let mut rows = statement.query([])?;
+    let row = rows.next()?.ok_or(EngineError::UnsupportedCase)?;
+    let version = row.get::<_, Option<i32>>(0)?;
+    let name = row.get::<_, Option<String>>(1)?;
+    if version != Some(1) || rows.next()?.is_some() {
+        return Err(EngineError::UnsupportedCase);
+    }
+    name.ok_or(EngineError::UnsupportedCase)
+}
+
+pub(crate) fn event_detail(
+    row: &duckdb::Row<'_>,
+    raw_bytes: &[u8],
+) -> Result<EventDetail, EngineError> {
     let mut event = event_row(row)?;
     let message = row.get(19)?;
     let (raw, decoded_xml) = if event.fields.parser == "evtx" {
@@ -1218,27 +1299,47 @@ pub(crate) fn event_detail(row: &duckdb::Row<'_>, raw_bytes: &[u8]) -> duckdb::R
         (message, None)
     };
     let raw_lines: Option<Vec<OriginalLine>> = if event.fields.parser == "auditd" {
-        event
+        let locations = event
             .fields
             .json_fields
             .as_mut()
             .and_then(|attributes| attributes.remove(crate::auditd::LOCATIONS))
             .and_then(|value| serde_json::from_value::<Vec<crate::auditd::Location>>(value).ok())
-            .map(|locations| {
-                locations
-                    .into_iter()
-                    .zip(raw_bytes.split_inclusive(|&byte| byte == b'\n'))
-                    .map(|(location, line)| {
-                        let line = line.strip_suffix(b"\n").unwrap_or(line);
-                        let line = line.strip_suffix(b"\r").unwrap_or(line);
-                        OriginalLine {
-                            line_number: location.line_number,
-                            byte_offset: location.byte_offset,
-                            text: String::from_utf8_lossy(line).into_owned(),
-                        }
-                    })
-                    .collect()
-            })
+            .ok_or(EngineError::InvalidAuditProvenance)?;
+        if locations
+            .first()
+            .map(|location| (location.line_number, location.byte_offset))
+            != Some((event.line_number, event.byte_offset))
+            || event.line_number == 0
+        {
+            return Err(EngineError::InvalidAuditProvenance);
+        }
+        let mut lines = raw_bytes.split_inclusive(|&byte| byte == b'\n');
+        let mut minimum_offset = event.byte_offset;
+        let mut previous_line = 0;
+        let mut originals = Vec::new();
+        for location in locations {
+            let line = lines.next().ok_or(EngineError::InvalidAuditProvenance)?;
+            if location.line_number <= previous_line || location.byte_offset < minimum_offset {
+                return Err(EngineError::InvalidAuditProvenance);
+            }
+            minimum_offset = location
+                .byte_offset
+                .checked_add(line.len() as u64)
+                .ok_or(EngineError::InvalidAuditProvenance)?;
+            previous_line = location.line_number;
+            let line = line.strip_suffix(b"\n").unwrap_or(line);
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            originals.push(OriginalLine {
+                line_number: location.line_number,
+                byte_offset: location.byte_offset,
+                text: String::from_utf8_lossy(line).into_owned(),
+            });
+        }
+        if lines.next().is_some() {
+            return Err(EngineError::InvalidAuditProvenance);
+        }
+        Some(originals)
     } else {
         None
     };
@@ -1322,6 +1423,102 @@ fn event_row(row: &duckdb::Row<'_>) -> duckdb::Result<EventRow> {
 #[cfg(test)]
 mod security_tests {
     use super::*;
+
+    #[test]
+    fn case_open_rejects_incompatible_column_types_even_when_empty() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("wrong-schema.dfir");
+        let mut engine = Engine::new().unwrap();
+        engine.save_case(&path).unwrap();
+        engine
+            .connection()
+            .unwrap()
+            .execute_batch(
+                "DROP TABLE sources; CREATE TABLE sources (id VARCHAR, summary VARCHAR);",
+            )
+            .unwrap();
+        drop(engine);
+        assert!(matches!(
+            Engine::open_case(&path),
+            Err(EngineError::UnsupportedCase)
+        ));
+    }
+
+    #[test]
+    fn audit_detail_reports_missing_original_line_positions() {
+        use std::io::Write;
+        let mut input = tempfile::NamedTempFile::new().unwrap();
+        input
+            .write_all(
+                concat!(
+                    "type=SYSCALL msg=audit(1760000000.1:7): success=yes\n",
+                    "type=EOE msg=audit(1760000000.1:7): \n",
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        let mut engine = Engine::new().unwrap();
+        engine
+            .import(
+                input.path(),
+                ParserMode::Auditd,
+                &AtomicBool::new(false),
+                |_| {},
+            )
+            .unwrap();
+        assert_eq!(engine.detail(1).unwrap().raw_lines.unwrap().len(), 2);
+        engine
+            .connection()
+            .unwrap()
+            .execute(
+                "UPDATE events SET json_fields = ? WHERE id = 1",
+                params![serde_json::json!({crate::auditd::LOCATIONS: [
+                    {"lineNumber": 1, "byteOffset": 0}
+                ]})
+                .to_string()],
+            )
+            .unwrap();
+        assert!(matches!(
+            engine.detail(1),
+            Err(EngineError::InvalidAuditProvenance)
+        ));
+    }
+
+    #[test]
+    fn case_metadata_write_failure_keeps_the_destination_available_for_retry() {
+        let mut engine = Engine::new().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("incident.dfir");
+        engine.connection().unwrap().execute_batch(
+            "DROP TABLE case_meta;
+             CREATE TABLE case_meta (schema_version INTEGER, name VARCHAR CHECK (name <> 'incident'));
+             INSERT INTO case_meta VALUES (1, 'Temporary case');",
+        ).unwrap();
+
+        assert!(engine.save_case(&path).is_err());
+        assert!(!path.exists());
+        assert!(engine.case_summary().unwrap().path.is_none());
+
+        engine
+            .connection()
+            .unwrap()
+            .execute_batch(
+                "DROP TABLE case_meta;
+             CREATE TABLE case_meta (schema_version INTEGER, name VARCHAR);
+             INSERT INTO case_meta VALUES (1, 'Temporary case');",
+            )
+            .unwrap();
+        assert_eq!(engine.save_case(&path).unwrap().name, "incident");
+        drop(engine);
+        assert_eq!(
+            Engine::open_case(&path)
+                .unwrap()
+                .case_summary()
+                .unwrap()
+                .name,
+            "incident"
+        );
+    }
 
     #[test]
     fn database_disables_external_access_and_extension_downloads() {

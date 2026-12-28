@@ -126,6 +126,7 @@ export function App({ bridge }: { bridge: Bridge }) {
   );
 
   const [page, setPage] = useState<QueryPage>(emptyPage);
+  const [appliedQuery, setAppliedQuery] = useState<Query | null>(null);
   const [mode, setMode] = useState<ParserMode>("auto");
   const [profile, setProfile] = useState<ProfileRevision | null>(null);
   const [view, setView] = useState<View>("Explore");
@@ -168,6 +169,7 @@ export function App({ bridge }: { bridge: Bridge }) {
   const searchInput = useRef<HTMLInputElement>(null);
   const eventTable = useRef<EventTableHandle>(null);
   const detailRequest = useRef(0);
+  const queryQueue = useRef<Promise<void>>(Promise.resolve());
   const importRunning = useRef(false);
   const disabled = busy || picking;
   const closeDetails = useCallback(() => {
@@ -227,40 +229,43 @@ export function App({ bridge }: { bridge: Bridge }) {
     if (!source || busy || picking) return;
     let current = true;
     setLoading(true);
-    bridge
-      .query({
-        sourceId,
-        parser: readerFilter,
-        hasTimestamp,
-        jsonFilter,
-        search: debouncedSearch,
-        searchField: scope,
-        onlyWarnings,
-        parseStatus,
-        fieldFilter,
-        fieldFilters,
-        timeFrom: timeRange[0],
-        timeTo: timeRange[1],
-        sortBy,
-        descending,
-        offset,
-        limit: PAGE_SIZE,
-      })
-      .then((result) => {
+    const query: Query = {
+      sourceId,
+      parser: readerFilter,
+      hasTimestamp,
+      jsonFilter,
+      search: debouncedSearch,
+      searchField: scope,
+      onlyWarnings,
+      parseStatus,
+      fieldFilter,
+      fieldFilters,
+      timeFrom: timeRange[0],
+      timeTo: timeRange[1],
+      sortBy,
+      descending,
+      offset: 0,
+      limit: PAGE_SIZE,
+    };
+    queryQueue.current = queryQueue.current.then(async () => {
+      if (!current) return;
+      try {
+        const result = await bridge.query({ ...query, offset });
         if (current) {
           setPage(result);
+          setAppliedQuery(query);
           setPageAvailable(true);
           setLoading(false);
         }
-      })
-      .catch((reason: unknown) => {
+      } catch (reason) {
         if (current) {
           setError(String(reason));
           setPage(emptyPage);
           setPageAvailable(false);
           setLoading(false);
         }
-      });
+      }
+    });
     return () => {
       current = false;
     };
@@ -512,6 +517,12 @@ export function App({ bridge }: { bridge: Bridge }) {
     offset: 0,
     limit: PAGE_SIZE,
   };
+  const exportQuery =
+    pageAvailable &&
+    !loading &&
+    JSON.stringify(appliedQuery) === JSON.stringify(currentQuery)
+      ? appliedQuery
+      : null;
   function applySearch(query: Query) {
     setSourceId(query.sourceId ?? null);
     setReaderFilter(query.parser ?? null);
@@ -668,7 +679,7 @@ export function App({ bridge }: { bridge: Bridge }) {
         <VolumeTools
           bridge={bridge}
           info={caseInfo}
-          query={currentQuery}
+          query={exportQuery}
           disabled={disabled}
           onStart={() => void beginImport(true)}
           onBusy={setPicking}

@@ -353,10 +353,12 @@ pub(crate) fn statistics(
             }
         }
     }
-    stats.top_ips = grouped(connection, predicate, values, "source_ip")?;
-    stats.top_paths = grouped(connection, predicate, values, "path")?;
-    stats.source_counts = grouped(connection, predicate, values, "source_id")?;
-    stats.reader_counts = grouped(connection, predicate, values, "parser")?;
+    [
+        stats.top_ips,
+        stats.top_paths,
+        stats.source_counts,
+        stats.reader_counts,
+    ] = grouped(connection, predicate, values)?;
     Ok(stats)
 }
 
@@ -364,23 +366,34 @@ fn grouped(
     connection: &Connection,
     predicate: &str,
     values: &[Value],
-    column: &str,
-) -> Result<Vec<GroupCount>, EngineError> {
-    // Column names originate only from the fixed calls above; values stay parameterized.
+) -> Result<[Vec<GroupCount>; 4], EngineError> {
+    // Each dimension sees the same filtered rows without re-evaluating the
+    // search predicate for every breakdown.
     let mut statement = connection.prepare(&format!(
-        "SELECT substring(value, 1, 240), n, CASE WHEN length(value) <= 4096 THEN value ELSE NULL END
-         FROM (SELECT CAST({column} AS VARCHAR) AS value, count(*) AS n FROM events
-               WHERE {predicate} AND {column} IS NOT NULL GROUP BY {column})
-         ORDER BY n DESC, value ASC LIMIT 10"
+        "WITH counts AS (
+             SELECT CASE WHEN grouping(source_ip) = 0 THEN 0
+                         WHEN grouping(path) = 0 THEN 1
+                         WHEN grouping(source_id) = 0 THEN 2 ELSE 3 END AS dimension,
+                    coalesce(source_ip, path, CAST(source_id AS VARCHAR), parser) AS value,
+                    count(*) AS n
+             FROM events WHERE {predicate}
+             GROUP BY GROUPING SETS ((source_ip), (path), (source_id), (parser))
+         )
+         SELECT dimension, substring(value, 1, 240), n,
+                CASE WHEN length(value) <= 4096 THEN value ELSE NULL END
+         FROM counts WHERE value IS NOT NULL
+         QUALIFY row_number() OVER (PARTITION BY dimension ORDER BY n DESC, value ASC) <= 10
+         ORDER BY dimension, n DESC, value ASC"
     ))?;
-    let results = statement
-        .query_map(params_from_iter(values.iter()), |row| {
-            Ok(GroupCount {
-                value: row.get(0)?,
-                count: row.get::<_, i64>(1)? as u64,
-                filter_value: row.get(2)?,
-            })
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut results = std::array::from_fn(|_| Vec::new());
+    let mut rows = statement.query(params_from_iter(values.iter()))?;
+    while let Some(row) = rows.next()? {
+        let dimension = row.get::<_, i32>(0)? as usize;
+        results[dimension].push(GroupCount {
+            value: row.get(1)?,
+            count: row.get::<_, i64>(2)? as u64,
+            filter_value: row.get(3)?,
+        });
+    }
     Ok(results)
 }
