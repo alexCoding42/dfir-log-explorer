@@ -10,7 +10,11 @@ import {
 } from "lucide-react";
 import { displayTimestamp } from "./format";
 import { ParsingStatusBadge } from "./ParsingStatusBadge";
-import { literalSearch, SearchHighlight } from "./SearchHighlight";
+import {
+  literalSearch,
+  matchesSearch,
+  SearchHighlight,
+} from "./SearchHighlight";
 import type {
   EventDetail,
   FieldFilter,
@@ -71,7 +75,7 @@ export function DetailPanel({
   const tab =
     selection && (!search || selection.eventId === detail.id)
       ? selection.tab
-      : (rawPattern && evidence.search(rawPattern) >= 0) || (isAudit && !search)
+      : matchesSearch(evidence, rawPattern) || (isAudit && !search)
         ? "Raw Log"
         : "Details";
   const setTab = (next: Tab) => setSelection({ eventId: detail.id, tab: next });
@@ -329,7 +333,7 @@ export function DetailPanel({
                   !(
                     fieldPattern &&
                     field.value !== null &&
-                    String(field.value).search(fieldPattern) >= 0
+                    matchesSearch(field.value, fieldPattern)
                   )
                     ? displayTimestamp(field.value as string | null)
                     : (field.value ?? "—");

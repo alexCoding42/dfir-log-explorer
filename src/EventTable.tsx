@@ -23,7 +23,11 @@ import {
 } from "lucide-react";
 import { displayTimestamp, formatBytes } from "./format";
 import { ParsingStatusBadge } from "./ParsingStatusBadge";
-import { literalSearch, SearchHighlight } from "./SearchHighlight";
+import {
+  literalSearch,
+  matchesSearch,
+  SearchHighlight,
+} from "./SearchHighlight";
 import { usePreference, readPreference } from "./preferences";
 import type { EventRow, SearchField, SortField, SourceSummary } from "./types";
 const columnOptions: { key: SortField; label: string; size: number }[] = [
@@ -167,7 +171,7 @@ export function EventTable({
                   highlight &&
                     pattern &&
                     value !== null &&
-                    String(value).search(pattern) >= 0
+                    matchesSearch(value, pattern)
                     ? value
                     : displayTimestamp(value as string | null),
                 )}
