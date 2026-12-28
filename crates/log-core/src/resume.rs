@@ -1,6 +1,10 @@
 use crate::{CompressionInfo, Engine, EngineError, ParserMode, ProfileRevision};
 use duckdb::params;
 use serde::{Deserialize, Serialize};
+use std::{
+    io::{Read, Seek},
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 pub const CHECKPOINT_EVENTS: u64 = 10_000;
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -105,6 +109,44 @@ impl Engine {
     }
     pub fn discard_pending_import(&self) -> Result<(), EngineError> {
         self.connection()?.execute_batch("BEGIN; DROP TABLE IF EXISTS ingestion_events; DROP TABLE IF EXISTS ingestion_attributes; DROP TABLE IF EXISTS ingestion_checkpoint; COMMIT;")?;
+        Ok(())
+    }
+
+    pub(crate) fn verify_checkpoint_prefix(
+        &self,
+        snapshot: &mut (impl Read + Seek),
+        state: &PendingImport,
+        cancelled: &AtomicBool,
+    ) -> Result<(), EngineError> {
+        if state.bytes_read == 0 {
+            return Ok(());
+        }
+        // The checkpoint validator has already checked that this ID range is contiguous.
+        let last = state.first_id + state.events as i64;
+        let mut query = self
+            .connection()?
+            .prepare("SELECT raw FROM ingestion_events WHERE id > ? AND id <= ? ORDER BY id")?;
+        let mut id = state.first_id;
+        let mut buffer = Vec::new();
+        while id < last {
+            let batch_end = id.saturating_add(64).min(last);
+            let mut rows = query.query(params![id, batch_end])?;
+            while let Some(row) = rows.next()? {
+                if cancelled.load(Ordering::Relaxed) {
+                    return Err(EngineError::Cancelled);
+                }
+                let raw: Vec<u8> = row.get(0)?;
+                buffer.resize(raw.len(), 0);
+                snapshot.read_exact(&mut buffer)?;
+                if raw != buffer {
+                    return Err(EngineError::InvalidCheckpoint);
+                }
+            }
+            id = batch_end;
+        }
+        if snapshot.stream_position()? != state.bytes_read {
+            return Err(EngineError::InvalidCheckpoint);
+        }
         Ok(())
     }
     pub(crate) fn write_checkpoint(&self, state: &PendingImport) -> Result<(), EngineError> {

@@ -355,7 +355,7 @@ impl Engine {
     fn import_evtx(
         &mut self,
         path: &Path,
-        mut input: BufReader<File>,
+        input: BufReader<File>,
         identity: Option<(&str, &str)>,
         cancelled: &AtomicBool,
         mut progress: impl FnMut(ImportProgress),
@@ -373,9 +373,8 @@ impl Engine {
             })
         };
         report(0, 0);
-        let sha256 = crate::compression::digest_reader(&mut input, cancelled)?;
-        input.seek(SeekFrom::Start(0))?;
-        let mut parser = crate::evtx::reader(&mut input, total_bytes)?;
+        let (snapshot, sha256) = crate::compression::snapshot(input, total_bytes, cancelled)?;
+        let mut parser = crate::evtx::reader(BufReader::new(snapshot), total_bytes)?;
         let connection = self.connection()?;
         let source_id: i64 =
             connection.query_row("SELECT coalesce(max(id), 0) + 1 FROM sources", [], |row| {
@@ -626,14 +625,28 @@ impl Engine {
         if !std::fs::metadata(path)?.is_file() {
             return Err(EngineError::NotRegularFile);
         }
-        let original_metadata = std::fs::metadata(path)?;
+        let original = File::open(path)?;
+        let original_metadata = original.metadata()?;
+        if !original_metadata.is_file() {
+            return Err(EngineError::NotRegularFile);
+        }
+        let mut reader = BufReader::with_capacity(256 * 1024, original);
         let decoded = if mode == ParserMode::Evtx {
             None
         } else {
-            crate::compression::decode(path, cancelled, crate::MAX_DECODED_BYTES)?
+            crate::compression::decode(
+                &mut reader,
+                original_metadata.len(),
+                cancelled,
+                crate::MAX_DECODED_BYTES,
+            )?
         };
-        let compression = decoded.as_ref().map(|(_, info)| info.clone());
-        let path = decoded.as_ref().map_or(path, |(file, _)| file.path());
+        let compression = if let Some((file, info)) = decoded {
+            reader = BufReader::with_capacity(256 * 1024, file);
+            Some(info)
+        } else {
+            None
+        };
         let original_name = original_path
             .file_name()
             .unwrap_or_default()
@@ -641,27 +654,13 @@ impl Engine {
             .into_owned();
         let original_provenance = original_path.to_string_lossy().into_owned();
         let identity = identity.or(Some((&original_name, &original_provenance)));
-        let full_hash = if resumable {
-            Some(crate::compression::digest(path, cancelled)?)
-        } else {
-            None
-        };
         let compiled = profile
             .as_ref()
             .map(|p| p.definition.compile())
             .transpose()?;
-        if !std::fs::metadata(path)?.is_file() {
-            return Err(EngineError::NotRegularFile);
-        }
-        let file = File::open(path)?;
-        let before = file.metadata()?;
-        if !before.is_file() {
-            return Err(EngineError::NotRegularFile);
-        }
-        let total_bytes = before.len();
+        let total_bytes = reader.get_ref().metadata()?.len();
         let started = Instant::now();
         let mut last_progress = Instant::now();
-        let mut reader = BufReader::with_capacity(256 * 1024, file);
         let signature = reader.fill_buf()?;
         if mode == ParserMode::Evtx
             || (mode == ParserMode::Auto
@@ -697,6 +696,17 @@ impl Engine {
         if auditd && resumable {
             return Err(EngineError::UnsupportedAuditdOptions);
         }
+        let full_hash = if !resumable {
+            None
+        } else if compression.is_some() {
+            let digest = crate::compression::digest_reader(&mut reader, cancelled)?;
+            reader.rewind()?;
+            Some(digest)
+        } else {
+            let (snapshot, digest) = crate::compression::snapshot(reader, total_bytes, cancelled)?;
+            reader = BufReader::with_capacity(256 * 1024, snapshot);
+            Some(digest)
+        };
         let mut has_attributes = false;
         let mut buffer = Vec::with_capacity(4096);
         let mut pending = None;
@@ -775,7 +785,7 @@ impl Engine {
             unparsed = state.unparsed;
             text = state.text;
             warnings = state.warnings;
-            reader.seek(SeekFrom::Start(bytes_read))?;
+            self.verify_checkpoint_prefix(&mut reader, state, cancelled)?;
         }
         let events_table = if resumable {
             "ingestion_events"
@@ -983,10 +993,7 @@ impl Engine {
                 return Err(EngineError::Cancelled);
             }
             let after = reader.get_ref().metadata()?;
-            if bytes_read != total_bytes
-                || after.len() != total_bytes
-                || before.modified().ok() != after.modified().ok()
-            {
+            if bytes_read != total_bytes || after.len() != total_bytes {
                 return Err(EngineError::SourceChanged);
             }
             let original_after = std::fs::metadata(original_path)?;
@@ -995,11 +1002,12 @@ impl Engine {
             {
                 return Err(EngineError::SourceChanged);
             }
-            if resumable && Some(crate::compression::digest(path, cancelled)?) != full_hash {
-                return Err(EngineError::SourceChanged);
-            }
-            if let Some(info) = &compression {
-                if crate::compression::digest(original_path, cancelled)? != info.compressed_sha256 {
+            let expected_original = compression
+                .as_ref()
+                .map(|info| &info.compressed_sha256)
+                .or(full_hash.as_ref());
+            if let Some(expected) = expected_original {
+                if crate::compression::digest(original_path, cancelled)? != *expected {
                     return Err(EngineError::SourceChanged);
                 }
             }
