@@ -66,7 +66,10 @@ test("checkpoint and export controls send the selected scope and raw consent to 
             });
             return 600;
           }
-          if (cmd === "query_events")
+          if (cmd === "query_events") {
+            const query = args.query as { search: string };
+            if (query.search === "needle")
+              await new Promise((resolve) => setTimeout(resolve, 600));
             return {
               rows: [],
               total: 0,
@@ -92,6 +95,7 @@ test("checkpoint and export controls send the selected scope and raw consent to 
                 readerCounts: [],
               },
             };
+          }
           if (["saved_searches", "parsing_profiles"].includes(cmd)) return [];
           throw new Error(`Unexpected mock command: ${cmd}`);
         },
@@ -111,9 +115,13 @@ test("checkpoint and export controls send the selected scope and raw consent to 
   await expect(page.getByText(/Exported 600 matching events/)).toBeVisible();
   await page.getByLabel("Export format").selectOption("csv");
   await page.getByLabel("Include raw evidence").check();
-  await page
-    .getByRole("button", { name: "Export filtered results…", exact: true })
-    .click();
+  const exportButton = page.getByRole("button", {
+    name: "Export filtered results…",
+    exact: true,
+  });
+  await page.getByRole("textbox", { name: "Search logs" }).fill("needle");
+  await expect(exportButton).toBeDisabled();
+  await exportButton.click();
   const exports = await page.evaluate(() =>
     (
       window as unknown as {
@@ -122,7 +130,7 @@ test("checkpoint and export controls send the selected scope and raw consent to 
           args: {
             includeRaw: boolean;
             format: string;
-            query: { limit: number };
+            query: { limit: number; search: string };
           };
         }[];
       }
@@ -135,6 +143,7 @@ test("checkpoint and export controls send the selected scope and raw consent to 
     ["csv", true],
   ]);
   expect(exports[0].query.limit).toBe(500);
+  expect(exports.map((item) => item.query.search)).toEqual(["", "needle"]);
   await page.setViewportSize({ width: 1000, height: 720 });
   expect(
     await page.evaluate(

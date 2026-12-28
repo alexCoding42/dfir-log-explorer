@@ -126,6 +126,7 @@ export function App({ bridge }: { bridge: Bridge }) {
   );
 
   const [page, setPage] = useState<QueryPage>(emptyPage);
+  const [appliedQuery, setAppliedQuery] = useState<Query | null>(null);
   const [mode, setMode] = useState<ParserMode>("auto");
   const [profile, setProfile] = useState<ProfileRevision | null>(null);
   const [view, setView] = useState<View>("Explore");
@@ -227,28 +228,30 @@ export function App({ bridge }: { bridge: Bridge }) {
     if (!source || busy || picking) return;
     let current = true;
     setLoading(true);
+    const query: Query = {
+      sourceId,
+      parser: readerFilter,
+      hasTimestamp,
+      jsonFilter,
+      search: debouncedSearch,
+      searchField: scope,
+      onlyWarnings,
+      parseStatus,
+      fieldFilter,
+      fieldFilters,
+      timeFrom: timeRange[0],
+      timeTo: timeRange[1],
+      sortBy,
+      descending,
+      offset: 0,
+      limit: PAGE_SIZE,
+    };
     bridge
-      .query({
-        sourceId,
-        parser: readerFilter,
-        hasTimestamp,
-        jsonFilter,
-        search: debouncedSearch,
-        searchField: scope,
-        onlyWarnings,
-        parseStatus,
-        fieldFilter,
-        fieldFilters,
-        timeFrom: timeRange[0],
-        timeTo: timeRange[1],
-        sortBy,
-        descending,
-        offset,
-        limit: PAGE_SIZE,
-      })
+      .query({ ...query, offset })
       .then((result) => {
         if (current) {
           setPage(result);
+          setAppliedQuery(query);
           setPageAvailable(true);
           setLoading(false);
         }
@@ -512,6 +515,12 @@ export function App({ bridge }: { bridge: Bridge }) {
     offset: 0,
     limit: PAGE_SIZE,
   };
+  const exportQuery =
+    pageAvailable &&
+    !loading &&
+    JSON.stringify(appliedQuery) === JSON.stringify(currentQuery)
+      ? appliedQuery
+      : null;
   function applySearch(query: Query) {
     setSourceId(query.sourceId ?? null);
     setReaderFilter(query.parser ?? null);
@@ -668,7 +677,7 @@ export function App({ bridge }: { bridge: Bridge }) {
         <VolumeTools
           bridge={bridge}
           info={caseInfo}
-          query={currentQuery}
+          query={exportQuery}
           disabled={disabled}
           onStart={() => void beginImport(true)}
           onBusy={setPicking}
