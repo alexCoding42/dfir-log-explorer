@@ -1,7 +1,8 @@
-use crate::{engine::event_detail, Engine, EngineError, Query};
+use crate::{engine::event_detail, Engine, EngineError, Query, SourceSummary};
 use duckdb::params_from_iter;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     io::{BufWriter, Write},
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
@@ -19,6 +20,14 @@ pub struct ExportProgress {
     pub events_written: u64,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JsonLine<'a> {
+    schema_version: u32,
+    source: &'a SourceSummary,
+    event: &'a serde_json::Value,
+}
+
 impl Engine {
     /// Export all matching results, ignoring pagination. No external SQL access.
     #[allow(clippy::too_many_arguments)]
@@ -32,10 +41,25 @@ impl Engine {
         mut progress: impl FnMut(ExportProgress),
     ) -> Result<u64, EngineError> {
         let (predicate, values) = query.predicate_with_json(self.has_json_attributes)?;
-        let sources = self.case_summary()?.sources;
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(EngineError::ExportCancelled);
+        }
+        let sources: HashMap<_, _> = self
+            .case_summary()?
+            .sources
+            .into_iter()
+            .map(|source| (source.id, source))
+            .collect();
         let direction = if query.descending { "DESC" } else { "ASC" };
+        let evidence = if include_raw {
+            "message, raw"
+        } else {
+            // Only multiline text readers need raw bytes to validate or
+            // calculate the original final line when raw content is omitted.
+            "'', CASE WHEN parser IN ('auditd', 'modsecurity') THEN raw ELSE ''::BLOB END"
+        };
         let mut statement = self.connection()?.prepare(&format!(
-            "SELECT id, line_number, byte_offset, '' AS preview, parser, timestamp, timestamp_ms, source_ip, method, path, protocol, status, response_bytes, referrer, user_agent, parse_error, parse_status, source_id, json_fields, message, raw FROM events WHERE {predicate} ORDER BY {} {direction} NULLS LAST, id ASC", query.sort_by.sql()))?;
+            "SELECT id, line_number, byte_offset, '' AS preview, parser, timestamp, timestamp_ms, source_ip, method, path, protocol, status, response_bytes, referrer, user_agent, parse_error, parse_status, source_id, json_fields, {evidence} FROM events WHERE {predicate} ORDER BY events.{} {direction} NULLS LAST, id ASC", query.sort_by.sql()))?;
         let mut rows = statement.query(params_from_iter(values.iter()))?;
         let parent = path
             .parent()
@@ -56,8 +80,7 @@ impl Engine {
             let bytes: Vec<u8> = row.get(20)?;
             let detail = event_detail(row, &bytes)?;
             let source = sources
-                .iter()
-                .find(|s| s.id == detail.event.source_id)
+                .get(&detail.event.source_id)
                 .ok_or(EngineError::UnsupportedCase)?;
             let mut event =
                 serde_json::to_value(&detail).map_err(|_| EngineError::UnsupportedCase)?;
@@ -85,7 +108,11 @@ impl Engine {
                 ExportFormat::JsonLines => {
                     serde_json::to_writer(
                         &mut writer,
-                        &serde_json::json!({"schemaVersion":1,"source":source,"event":event}),
+                        &JsonLine {
+                            schema_version: 1,
+                            source,
+                            event: &event,
+                        },
                     )
                     .map_err(std::io::Error::other)?;
                     writer.write_all(b"\n")?;
@@ -116,6 +143,9 @@ impl Engine {
             return Err(EngineError::ExportCancelled);
         }
         temporary.as_file().sync_all()?;
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(EngineError::ExportCancelled);
+        }
         temporary
             .persist_noclobber(path)
             .map_err(|e| EngineError::Io(e.error))?;

@@ -328,6 +328,42 @@ fn export_is_filtered_full_fidelity_all_pages_and_atomic() {
     assert_eq!(e.query(&query()).unwrap().total, 601);
 }
 #[test]
+fn metadata_only_export_preserves_multiline_ranges_and_raw_sort_order() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("metadata.jsonl");
+    let input = source(b"--z-A--\nfirst\n--z-Z--\n--a-A--\nsecond\n--a-Z--\n");
+    let mut engine = Engine::new().unwrap();
+    let cancel = AtomicBool::new(false);
+    engine
+        .import(input.path(), ParserMode::Modsecurity, &cancel, |_| {})
+        .unwrap();
+    let query = Query {
+        sort_by: SortField::Preview,
+        ..query()
+    };
+    engine
+        .export(
+            &query,
+            ExportFormat::JsonLines,
+            false,
+            &path,
+            &cancel,
+            |_| {},
+        )
+        .unwrap();
+    let output = std::fs::read_to_string(path).unwrap();
+    let events: Vec<Value> = output
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(events[0]["event"]["lineNumber"], 4);
+    assert_eq!(events[0]["event"]["endLineNumber"], 6);
+    assert_eq!(events[1]["event"]["lineNumber"], 1);
+    assert_eq!(events[1]["event"]["endLineNumber"], 3);
+    assert!(events.iter().all(|row| row["event"].get("raw").is_none()));
+}
+
+#[test]
 #[ignore = "subprocess worker used by abrupt_process_exit_recovers_checkpoint"]
 fn ingestion_subprocess_worker() {
     let case = std::env::var_os("DFIR_TEST_CASE").unwrap();
