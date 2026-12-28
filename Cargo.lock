@@ -870,9 +870,11 @@ version = "0.6.0"
 dependencies = [
  "dfir-log-core",
  "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "tempfile",
 ]
 
 [[package]]

@@ -182,7 +182,9 @@ export function EventTable({
                   ? "—"
                   : highlight && pattern
                     ? render(value)
-                    : formatBytes(value as number)}
+                    : typeof value === "number"
+                      ? formatBytes(value)
+                      : `${value} B`}
               </span>
             );
           return (
