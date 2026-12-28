@@ -96,6 +96,8 @@ pub enum EngineError {
     EventNotFound,
     #[error("The selected file is not a supported DFIR case (schema version 1 required).")]
     UnsupportedCase,
+    #[error("The original line positions for this Linux Audit event are inconsistent.")]
+    InvalidAuditProvenance,
     #[error("A case already exists at this location. Choose a new filename; existing files are never overwritten.")]
     CaseExists,
     #[error("This case is already saved. Open it by its current filename.")]
@@ -262,26 +264,7 @@ impl Engine {
             return Err(EngineError::NotRegularFile);
         }
         let connection = Self::connect(path)?;
-        let (version, name): (i32, String) = connection
-            .query_row("SELECT schema_version, name FROM case_meta", [], |row| {
-                Ok((row.get(0)?, row.get(1)?))
-            })
-            .map_err(|_| EngineError::UnsupportedCase)?;
-        if version != 1 {
-            return Err(EngineError::UnsupportedCase);
-        }
-        // Check required columns before replacing the active engine.
-        connection
-            .prepare("SELECT id, summary FROM sources")
-            .map_err(|_| EngineError::UnsupportedCase)?;
-        connection
-            .prepare(&format!(
-                "SELECT {LIST_COLUMNS}, json_fields, message, raw FROM events"
-            ))
-            .map_err(|_| EngineError::UnsupportedCase)?;
-        connection
-            .prepare("SELECT event_id, key, value FROM event_attributes")
-            .map_err(|_| EngineError::UnsupportedCase)?;
+        let name = validate_case_schema(&connection).map_err(|_| EngineError::UnsupportedCase)?;
         let has_json_attributes = connection.query_row(
             "SELECT EXISTS (SELECT 1 FROM event_attributes LIMIT 1)",
             [],
@@ -509,13 +492,22 @@ impl Engine {
     pub fn case_summary(&self) -> Result<CaseSummary, EngineError> {
         let mut statement = self
             .connection()?
-            .prepare("SELECT summary FROM sources ORDER BY id")?;
+            .prepare("SELECT id, summary FROM sources ORDER BY id")?;
         let serialized = statement
-            .query_map([], |row| row.get::<_, String>(0))?
+            .query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?
             .collect::<Result<Vec<_>, _>>()?;
         let sources = serialized
             .iter()
-            .map(|value| serde_json::from_str(value).map_err(|_| EngineError::UnsupportedCase))
+            .map(|(id, value)| {
+                let source: SourceSummary =
+                    serde_json::from_str(value).map_err(|_| EngineError::UnsupportedCase)?;
+                if *id <= 0 || source.id != *id as u64 {
+                    return Err(EngineError::UnsupportedCase);
+                }
+                Ok(source)
+            })
             .collect::<Result<Vec<SourceSummary>, _>>()?;
         for source in &sources {
             match (&source.profile, source.parser_mode) {
@@ -1219,11 +1211,86 @@ impl Engine {
         let mut rows = statement.query(params![id as i64])?;
         let row = rows.next()?.ok_or(EngineError::EventNotFound)?;
         let raw_bytes: Vec<u8> = row.get(20)?;
-        Ok(event_detail(row, &raw_bytes)?)
+        event_detail(row, &raw_bytes)
     }
 }
 
-pub(crate) fn event_detail(row: &duckdb::Row<'_>, raw_bytes: &[u8]) -> duckdb::Result<EventDetail> {
+fn validate_case_schema(connection: &Connection) -> Result<String, EngineError> {
+    let required: &[(&str, &[(&str, &str)])] = &[
+        (
+            "case_meta",
+            &[("schema_version", "INTEGER"), ("name", "VARCHAR")],
+        ),
+        ("sources", &[("id", "BIGINT"), ("summary", "VARCHAR")]),
+        (
+            "event_attributes",
+            &[
+                ("event_id", "BIGINT"),
+                ("key", "VARCHAR"),
+                ("value", "VARCHAR"),
+            ],
+        ),
+        (
+            "events",
+            &[
+                ("id", "BIGINT"),
+                ("line_number", "BIGINT"),
+                ("byte_offset", "BIGINT"),
+                ("raw", "BLOB"),
+                ("message", "VARCHAR"),
+                ("parser", "VARCHAR"),
+                ("timestamp", "VARCHAR"),
+                ("timestamp_ms", "BIGINT"),
+                ("source_ip", "VARCHAR"),
+                ("method", "VARCHAR"),
+                ("path", "VARCHAR"),
+                ("protocol", "VARCHAR"),
+                ("status", "INTEGER"),
+                ("response_bytes", "BIGINT"),
+                ("referrer", "VARCHAR"),
+                ("user_agent", "VARCHAR"),
+                ("parse_error", "VARCHAR"),
+                ("parse_status", "VARCHAR"),
+                ("source_id", "BIGINT"),
+                ("json_fields", "VARCHAR"),
+            ],
+        ),
+    ];
+    let mut statement = connection.prepare(
+        "SELECT c.column_name, c.data_type
+         FROM information_schema.columns c
+         JOIN information_schema.tables t USING (table_catalog, table_schema, table_name)
+         WHERE c.table_catalog = current_database() AND c.table_schema = 'main'
+           AND c.table_name = ? AND t.table_type = 'BASE TABLE'",
+    )?;
+    for (table, columns) in required {
+        let actual = statement
+            .query_map(params![table], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<duckdb::Result<std::collections::HashMap<_, _>>>()?;
+        if columns
+            .iter()
+            .any(|(name, ty)| actual.get(*name).map(String::as_str) != Some(*ty))
+        {
+            return Err(EngineError::UnsupportedCase);
+        }
+    }
+    let mut statement = connection.prepare("SELECT schema_version, name FROM case_meta LIMIT 2")?;
+    let mut rows = statement.query([])?;
+    let row = rows.next()?.ok_or(EngineError::UnsupportedCase)?;
+    let version = row.get::<_, Option<i32>>(0)?;
+    let name = row.get::<_, Option<String>>(1)?;
+    if version != Some(1) || rows.next()?.is_some() {
+        return Err(EngineError::UnsupportedCase);
+    }
+    name.ok_or(EngineError::UnsupportedCase)
+}
+
+pub(crate) fn event_detail(
+    row: &duckdb::Row<'_>,
+    raw_bytes: &[u8],
+) -> Result<EventDetail, EngineError> {
     let mut event = event_row(row)?;
     let message = row.get(19)?;
     let (raw, decoded_xml) = if event.fields.parser == "evtx" {
@@ -1232,27 +1299,47 @@ pub(crate) fn event_detail(row: &duckdb::Row<'_>, raw_bytes: &[u8]) -> duckdb::R
         (message, None)
     };
     let raw_lines: Option<Vec<OriginalLine>> = if event.fields.parser == "auditd" {
-        event
+        let locations = event
             .fields
             .json_fields
             .as_mut()
             .and_then(|attributes| attributes.remove(crate::auditd::LOCATIONS))
             .and_then(|value| serde_json::from_value::<Vec<crate::auditd::Location>>(value).ok())
-            .map(|locations| {
-                locations
-                    .into_iter()
-                    .zip(raw_bytes.split_inclusive(|&byte| byte == b'\n'))
-                    .map(|(location, line)| {
-                        let line = line.strip_suffix(b"\n").unwrap_or(line);
-                        let line = line.strip_suffix(b"\r").unwrap_or(line);
-                        OriginalLine {
-                            line_number: location.line_number,
-                            byte_offset: location.byte_offset,
-                            text: String::from_utf8_lossy(line).into_owned(),
-                        }
-                    })
-                    .collect()
-            })
+            .ok_or(EngineError::InvalidAuditProvenance)?;
+        if locations
+            .first()
+            .map(|location| (location.line_number, location.byte_offset))
+            != Some((event.line_number, event.byte_offset))
+            || event.line_number == 0
+        {
+            return Err(EngineError::InvalidAuditProvenance);
+        }
+        let mut lines = raw_bytes.split_inclusive(|&byte| byte == b'\n');
+        let mut minimum_offset = event.byte_offset;
+        let mut previous_line = 0;
+        let mut originals = Vec::new();
+        for location in locations {
+            let line = lines.next().ok_or(EngineError::InvalidAuditProvenance)?;
+            if location.line_number <= previous_line || location.byte_offset < minimum_offset {
+                return Err(EngineError::InvalidAuditProvenance);
+            }
+            minimum_offset = location
+                .byte_offset
+                .checked_add(line.len() as u64)
+                .ok_or(EngineError::InvalidAuditProvenance)?;
+            previous_line = location.line_number;
+            let line = line.strip_suffix(b"\n").unwrap_or(line);
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            originals.push(OriginalLine {
+                line_number: location.line_number,
+                byte_offset: location.byte_offset,
+                text: String::from_utf8_lossy(line).into_owned(),
+            });
+        }
+        if lines.next().is_some() {
+            return Err(EngineError::InvalidAuditProvenance);
+        }
+        Some(originals)
     } else {
         None
     };
@@ -1336,6 +1423,66 @@ fn event_row(row: &duckdb::Row<'_>) -> duckdb::Result<EventRow> {
 #[cfg(test)]
 mod security_tests {
     use super::*;
+
+    #[test]
+    fn case_open_rejects_incompatible_column_types_even_when_empty() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("wrong-schema.dfir");
+        let mut engine = Engine::new().unwrap();
+        engine.save_case(&path).unwrap();
+        engine
+            .connection()
+            .unwrap()
+            .execute_batch(
+                "DROP TABLE sources; CREATE TABLE sources (id VARCHAR, summary VARCHAR);",
+            )
+            .unwrap();
+        drop(engine);
+        assert!(matches!(
+            Engine::open_case(&path),
+            Err(EngineError::UnsupportedCase)
+        ));
+    }
+
+    #[test]
+    fn audit_detail_reports_missing_original_line_positions() {
+        use std::io::Write;
+        let mut input = tempfile::NamedTempFile::new().unwrap();
+        input
+            .write_all(
+                concat!(
+                    "type=SYSCALL msg=audit(1760000000.1:7): success=yes\n",
+                    "type=EOE msg=audit(1760000000.1:7): \n",
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        let mut engine = Engine::new().unwrap();
+        engine
+            .import(
+                input.path(),
+                ParserMode::Auditd,
+                &AtomicBool::new(false),
+                |_| {},
+            )
+            .unwrap();
+        assert_eq!(engine.detail(1).unwrap().raw_lines.unwrap().len(), 2);
+        engine
+            .connection()
+            .unwrap()
+            .execute(
+                "UPDATE events SET json_fields = ? WHERE id = 1",
+                params![serde_json::json!({crate::auditd::LOCATIONS: [
+                    {"lineNumber": 1, "byteOffset": 0}
+                ]})
+                .to_string()],
+            )
+            .unwrap();
+        assert!(matches!(
+            engine.detail(1),
+            Err(EngineError::InvalidAuditProvenance)
+        ));
+    }
 
     #[test]
     fn case_metadata_write_failure_keeps_the_destination_available_for_retry() {
