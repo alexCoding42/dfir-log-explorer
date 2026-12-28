@@ -70,6 +70,10 @@ test("checkpoint and export controls send the selected scope and raw consent to 
             const query = args.query as { search: string };
             if (query.search === "needle")
               await new Promise((resolve) => setTimeout(resolve, 600));
+            if (query.search === "first-query")
+              await new Promise<void>((resolve) =>
+                Object.assign(window, { __releaseFirstQuery: resolve }),
+              );
             return {
               rows: [],
               total: 0,
@@ -144,6 +148,30 @@ test("checkpoint and export controls send the selected scope and raw consent to 
   ]);
   expect(exports[0].query.limit).toBe(500);
   expect(exports.map((item) => item.query.search)).toEqual(["", "needle"]);
+  const search = page.getByRole("textbox", { name: "Search logs" });
+  await search.fill("first-query");
+  await page.waitForFunction(() => "__releaseFirstQuery" in window);
+  await search.fill("middle-query");
+  await page.waitForTimeout(350);
+  await search.fill("last-query");
+  await page.waitForTimeout(350);
+  await page.evaluate(() => {
+    (
+      window as unknown as { __releaseFirstQuery: () => void }
+    ).__releaseFirstQuery();
+  });
+  const queries = () =>
+    page.evaluate(() =>
+      (
+        window as unknown as {
+          __volumeCalls: { cmd: string; args: { query: { search: string } } }[];
+        }
+      ).__volumeCalls
+        .filter((call) => call.cmd === "query_events")
+        .map((call) => call.args.query.search)
+        .filter((term) => term.endsWith("-query")),
+    );
+  await expect.poll(queries).toEqual(["first-query", "last-query"]);
   await page.setViewportSize({ width: 1000, height: 720 });
   expect(
     await page.evaluate(

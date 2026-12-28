@@ -169,6 +169,7 @@ export function App({ bridge }: { bridge: Bridge }) {
   const searchInput = useRef<HTMLInputElement>(null);
   const eventTable = useRef<EventTableHandle>(null);
   const detailRequest = useRef(0);
+  const queryQueue = useRef<Promise<void>>(Promise.resolve());
   const importRunning = useRef(false);
   const disabled = busy || picking;
   const closeDetails = useCallback(() => {
@@ -246,24 +247,25 @@ export function App({ bridge }: { bridge: Bridge }) {
       offset: 0,
       limit: PAGE_SIZE,
     };
-    bridge
-      .query({ ...query, offset })
-      .then((result) => {
+    queryQueue.current = queryQueue.current.then(async () => {
+      if (!current) return;
+      try {
+        const result = await bridge.query({ ...query, offset });
         if (current) {
           setPage(result);
           setAppliedQuery(query);
           setPageAvailable(true);
           setLoading(false);
         }
-      })
-      .catch((reason: unknown) => {
+      } catch (reason) {
         if (current) {
           setError(String(reason));
           setPage(emptyPage);
           setPageAvailable(false);
           setLoading(false);
         }
-      });
+      }
+    });
     return () => {
       current = false;
     };
