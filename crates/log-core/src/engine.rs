@@ -100,6 +100,8 @@ pub enum EngineError {
     CaseExists,
     #[error("This case is already saved. Open it by its current filename.")]
     AlreadySaved,
+    #[error("The case was saved, but could not be opened. Open the saved file again to continue.")]
+    SavedCaseReopen,
     #[error("The case connection is unavailable after reopening local storage. The original case file is retained.")]
     CaseUnavailable,
 }
@@ -321,33 +323,37 @@ impl Engine {
         // checkpoint alone does not permit a second reader, so release it for
         // the snapshot, then restore the current case before propagating errors.
         drop(self.connection.take());
-        let copied = (|| -> Result<(), EngineError> {
-            std::io::copy(
-                &mut File::open(&self.database_path)?,
-                destination.as_file_mut(),
-            )?;
-            destination.as_file().sync_all()?;
-            destination.persist_noclobber(path).map_err(|error| {
-                if error.error.kind() == std::io::ErrorKind::AlreadyExists {
-                    EngineError::CaseExists
-                } else {
-                    EngineError::Io(error.error)
-                }
-            })?;
-            Ok(())
-        })();
+        let copied = File::open(&self.database_path)
+            .and_then(|mut source| std::io::copy(&mut source, destination.as_file_mut()));
         self.connection = Some(Self::connect(&self.database_path)?);
         copied?;
-        let mut saved = Self::open_case(path)?;
-        saved.case_name = path
+        let destination = destination.into_temp_path();
+        let staged = Self::open_case(&destination)?;
+        let case_name = path
             .file_stem()
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        saved
+        staged
             .connection()?
-            .execute("UPDATE case_meta SET name = ?", params![saved.case_name])?;
-        let summary = saved.case_summary()?;
+            .execute("UPDATE case_meta SET name = ?", params![case_name])?;
+        staged.connection()?.execute_batch("CHECKPOINT;")?;
+        drop(staged);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&destination)?
+            .sync_all()?;
+        destination.persist_noclobber(path).map_err(|error| {
+            if error.error.kind() == std::io::ErrorKind::AlreadyExists {
+                EngineError::CaseExists
+            } else {
+                EngineError::Io(error.error)
+            }
+        })?;
+        let saved = Self::open_case(path).map_err(|_| EngineError::SavedCaseReopen)?;
+        let summary = saved
+            .case_summary()
+            .map_err(|_| EngineError::SavedCaseReopen)?;
         *self = saved;
         Ok(summary)
     }
@@ -1330,6 +1336,42 @@ fn event_row(row: &duckdb::Row<'_>) -> duckdb::Result<EventRow> {
 #[cfg(test)]
 mod security_tests {
     use super::*;
+
+    #[test]
+    fn case_metadata_write_failure_keeps_the_destination_available_for_retry() {
+        let mut engine = Engine::new().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("incident.dfir");
+        engine.connection().unwrap().execute_batch(
+            "DROP TABLE case_meta;
+             CREATE TABLE case_meta (schema_version INTEGER, name VARCHAR CHECK (name <> 'incident'));
+             INSERT INTO case_meta VALUES (1, 'Temporary case');",
+        ).unwrap();
+
+        assert!(engine.save_case(&path).is_err());
+        assert!(!path.exists());
+        assert!(engine.case_summary().unwrap().path.is_none());
+
+        engine
+            .connection()
+            .unwrap()
+            .execute_batch(
+                "DROP TABLE case_meta;
+             CREATE TABLE case_meta (schema_version INTEGER, name VARCHAR);
+             INSERT INTO case_meta VALUES (1, 'Temporary case');",
+            )
+            .unwrap();
+        assert_eq!(engine.save_case(&path).unwrap().name, "incident");
+        drop(engine);
+        assert_eq!(
+            Engine::open_case(&path)
+                .unwrap()
+                .case_summary()
+                .unwrap()
+                .name,
+            "incident"
+        );
+    }
 
     #[test]
     fn database_disables_external_access_and_extension_downloads() {
