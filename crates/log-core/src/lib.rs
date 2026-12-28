@@ -1,4 +1,5 @@
 mod auditd;
+mod case_connection;
 pub mod engine;
 mod evtx;
 pub mod parser;

@@ -181,6 +181,37 @@ fn preserves_invalid_utf8_blank_lines_crlf_and_unterminated_last_line() {
 }
 
 #[test]
+fn json_lines_keeps_overly_nested_evidence_and_continues_importing() {
+    let nested = format!(
+        r#"{{"payload":{}true{}}}"#,
+        "[".repeat(150),
+        "]".repeat(150)
+    );
+    let input = format!("{{\"payload\":[[true]]}}\n{nested}\n{{\"action\":\"after-limit\"}}\n");
+    let file = source(input.as_bytes());
+    let mut engine = Engine::new().unwrap();
+    let summary = engine
+        .import(
+            file.path(),
+            ParserMode::JsonLines,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+
+    assert_eq!(summary.total_lines, 3);
+    assert_eq!(summary.parsed_events, 2);
+    assert_eq!(summary.unparsed_events, 1);
+    assert_eq!(summary.warning_events, 1);
+    let rejected = engine.detail(2).unwrap();
+    assert_eq!(rejected.raw, nested);
+    assert_eq!(rejected.event.fields.parse_status, ParseStatus::Unparsed);
+    let results = engine.query(&query("after-limit")).unwrap();
+    assert_eq!(results.total, 1);
+    assert_eq!(results.rows[0].line_number, 3);
+}
+
+#[test]
 fn oversized_lines_fail_without_partial_results_or_unbounded_allocation() {
     let bytes = vec![b'a'; MAX_LINE_BYTES + 1];
     let file = source(&bytes);

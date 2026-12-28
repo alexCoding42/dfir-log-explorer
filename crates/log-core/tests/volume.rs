@@ -301,14 +301,40 @@ fn abrupt_process_exit_recovers_checkpoint() {
     let mut e = Engine::new().unwrap();
     e.save_case(&path).unwrap();
     drop(e);
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
+    let executable = std::env::current_exe().unwrap();
+    #[cfg(target_os = "linux")]
+    let mut worker = {
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", r#"umask 022; exec "$@""#, "sh"]);
+        command.arg(&executable);
+        command
+    };
+    #[cfg(not(target_os = "linux"))]
+    let mut worker = std::process::Command::new(executable);
+    let status = worker
         .args(["--ignored", "--exact", "ingestion_subprocess_worker"])
         .env("DFIR_TEST_CASE", &path)
         .env("DFIR_TEST_SOURCE", input.path())
         .status()
         .unwrap();
     assert_eq!(status.code(), Some(73));
+    #[cfg(target_os = "linux")]
+    {
+        use std::{fs, os::unix::fs::PermissionsExt};
+        let wal = path.with_extension("dfir.wal");
+        let mode = fs::metadata(&wal).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        // Simulate reopening an older case whose journal was created under umask 022.
+        fs::set_permissions(&wal, fs::Permissions::from_mode(0o644)).unwrap();
+    }
     let mut e = Engine::open_case(&path).unwrap();
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let wal = path.with_extension("dfir.wal");
+        let mode = std::fs::metadata(wal).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
     assert_eq!(e.query(&query()).unwrap().total, 0);
     assert_eq!(
         e.pending_import().unwrap().unwrap().events,
