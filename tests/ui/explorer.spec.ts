@@ -1,4 +1,6 @@
 import { expect, test } from "@playwright/test";
+import type { EventDetail, SourceSummary } from "../../src/types";
+import accessFixture from "../fixtures/apache-mixed-ui.json" with { type: "json" };
 import { mockDesktop } from "./support/mock-desktop";
 
 test("local log exploration searches raw content and shows the original event safely", async ({
@@ -359,10 +361,12 @@ test("themes, navigation, evidence, inspector closure and desktop dimensions", a
     page.getByRole("heading", { name: "Active evidence" }),
   ).toBeVisible();
   await expect(page.locator(".hash-value")).toHaveText(/[a-f0-9]{64}/);
+  await expect(page.getByText(/stores original log bytes/)).toBeVisible();
   await page.getByRole("button", { name: "Parsers", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Windows EVTX", exact: true }),
   ).toBeVisible();
+  await expect(page.getByText(/plain files or gzip/)).toBeVisible();
   await page
     .getByRole("button", { name: "Select parser", exact: true })
     .first()
@@ -409,6 +413,39 @@ test("themes, navigation, evidence, inspector closure and desktop dimensions", a
     page.getByRole("complementary", { name: "Event details" }),
   ).toHaveCount(0);
 });
+
+for (const [mode, compression, evidence] of [
+  ["evtx", undefined, /stores decoded event XML and EVTX record IDs/],
+  [
+    "apache",
+    { format: "gzip", compressedBytes: 512, compressedSha256: "b".repeat(64) },
+    /byte offsets refer to the decompressed log/,
+  ],
+] as const) {
+  test(`Evidence describes retained ${compression?.format ?? mode} content`, async ({
+    page,
+  }) => {
+    const summary: SourceSummary = {
+      ...(accessFixture.summary as SourceSummary),
+      parserMode: mode,
+      compression,
+    };
+    await mockDesktop(page, {
+      summary,
+      events: accessFixture.events as EventDetail[],
+    });
+    await page.goto("/");
+    await page
+      .getByRole("button", { name: "Import log file", exact: true })
+      .click();
+    await expect(page.getByText("1–13 of 13 events")).toBeVisible();
+    await page.getByRole("button", { name: "Evidence", exact: true }).click();
+    await expect(page.getByText(evidence)).toBeVisible();
+    await expect(
+      page.getByText(compression ? "Decoded log SHA-256" : "Source SHA-256"),
+    ).toBeVisible();
+  });
+}
 
 test("keyboard navigation and clipboard preserve complete selected raw content", async ({
   page,

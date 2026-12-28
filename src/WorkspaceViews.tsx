@@ -20,6 +20,7 @@ function EvidenceItem({
   source: SourceSummary | null;
   onExplore: () => void;
 }) {
+  const isEvtx = source?.parserMode === "evtx";
   return (
     <section className="secondary-view">
       <h2>Active evidence</h2>
@@ -45,14 +46,10 @@ function EvidenceItem({
               </dd>
             </div>
             <div>
-              <dt>
-                {source.parserMode === "evtx"
-                  ? "Events"
-                  : "Events / source lines"}
-              </dt>
+              <dt>{isEvtx ? "Events" : "Events / source lines"}</dt>
               <dd>
                 {formatNumber(source.totalEvents)}
-                {source.parserMode !== "evtx" &&
+                {!isEvtx &&
                   ` / ${formatNumber(source.totalLines || source.totalEvents)}`}
               </dd>
             </div>
@@ -86,7 +83,9 @@ function EvidenceItem({
               <dd>{(source.elapsedMs / 1000).toFixed(2)} seconds</dd>
             </div>
             <div>
-              <dt>SHA-256</dt>
+              <dt>
+                {source.compression ? "Decoded log SHA-256" : "Source SHA-256"}
+              </dt>
               <dd className="mono hash-value">{source.sha256}</dd>
             </div>
           </dl>
@@ -101,17 +100,19 @@ function EvidenceItem({
       <div className="view-note">
         <ShieldCheck size={18} />
         <div>
-          <strong>Original content retained</strong>
+          <strong>Evidence retained in the case</strong>
           <p>
-            Sources are opened read-only. Each event retains its original bytes,
-            line number and byte offset. Import failures and cancellation
-            preserve the previous dataset.
+            Source files are opened read-only. Import failures and cancellation
+            preserve previously imported evidence.
           </p>
           <p>
-            Imports add sources to the active case. Save a temporary case to
-            keep all imported evidence; saved cases reopen without the original
-            files.
+            {isEvtx
+              ? "The case stores decoded event XML and EVTX record IDs. Keep the original .evtx file to verify the binary evidence."
+              : source?.compression
+                ? "The case stores decoded log bytes. Line numbers and byte offsets refer to the decompressed log."
+                : "The case stores original log bytes with source line numbers and byte offsets."}
           </p>
+          <p>Saved cases reopen with the evidence stored during import.</p>
         </div>
       </div>
     </section>
@@ -183,9 +184,10 @@ export function ParsersView({
       <div className="view-note">
         <CircleHelp size={18} />
         <p>
-          Apache Error Logs, compressed and binary formats and arbitrary
-          multiline grouping are not supported. Native ModSecurity 2.x audit
-          transactions support explicit A–Z grouping.
+          Import supported text logs as plain files or gzip. Import Windows
+          Event Log exports as standalone .evtx files. ModSecurity 2.x groups
+          native A–Z audit transactions, and the Linux Audit reader groups
+          records by audit event ID.
         </p>
       </div>
     </section>
