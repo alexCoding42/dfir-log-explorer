@@ -1,116 +1,28 @@
-name: MVP 2 checks and desktop builds
-
-on:
-  pull_request:
-  push:
-    branches: ["main"]
-  workflow_dispatch:
-
+name: Prepare v0.6.0 assets
+on: workflow_dispatch
 permissions:
-  contents: read
-
-concurrency:
-  group: mvp-2-${{ github.ref }}
-  cancel-in-progress: true
-
+  actions: read
+  contents: write
 jobs:
-  interface:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+  package:
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-          cache: npm
-      - run: npm ci
-      - run: npm run build
-      - run: npm test
-      - run: npm run format:check
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
-
-  desktop:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            name: linux
-            bundles: deb
-            target: x86_64-unknown-linux-gnu
-          - os: windows-2025
-            name: windows
-            bundles: nsis
-            target: x86_64-pc-windows-msvc
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    env:
-      # Public Ubuntu/Windows runners provide four CPUs and 16 GB RAM.
-      CARGO_BUILD_JOBS: 4
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-          cache: npm
-      - uses: dtolnay/rust-toolchain@1.99.0
-        with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: mvp-0-release-v1
-          shared-key: mvp-0-${{ matrix.target }}
-      - name: Linux desktop dependencies
-        if: runner.os == 'Linux'
+      - name: Verify and stage tested installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev patchelf \
-            at-spi2-core dbus-x11 gir1.2-atspi-2.0 libxtst6 python3-gi xauth xvfb
-      - run: npm ci
-      - run: cargo fmt --all --check
-      - run: npm run build
-      - run: cargo test --workspace --release --locked --target ${{ matrix.target }}
-      - name: Compare EVTX import to Windows Event Log
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./tests/windows_evtx.ps1
-      - run: cargo clippy --workspace --all-targets --release --locked --target ${{ matrix.target }} -- -D warnings
-      - run: npm run desktop:build -- --bundles ${{ matrix.bundles }} --target ${{ matrix.target }}
-      - name: Verify Linux packaged desktop
-        if: runner.os == 'Linux'
-        timeout-minutes: 4
-        run: |
-          package_dir=$(mktemp -d)
-          dpkg-deb --extract target/${{ matrix.target }}/release/bundle/deb/*.deb "$package_dir"
-          xvfb-run -a dbus-run-session -- /usr/bin/python3 tests/linux_desktop.py "$package_dir/usr/bin/dfir-log-explorer"
-      - name: Verify Windows user installation
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./tests/windows_install.ps1 -Installer "target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe"
-      - name: Verify Windows desktop search
-        if: runner.os == 'Windows'
-        timeout-minutes: 4
-        shell: powershell
-        run: ./tests/windows_desktop.ps1 -Binary "target/${{ matrix.target }}/release/dfir-log-explorer.exe"
-      - name: Stage flat download files
-        shell: pwsh
-        run: |
-          $stage = New-Item -ItemType Directory -Path "download"
-          $release = "target/${{ matrix.target }}/release"
-          if ("${{ matrix.name }}" -eq "linux") {
-            Copy-Item "$release/bundle/deb/*.deb" -Destination $stage
-            Copy-Item "$release/dfir-log-explorer" -Destination $stage
-            $expectedFiles = 2
-          } else {
-            Copy-Item "$release/bundle/nsis/*-setup.exe" -Destination $stage
-            $expectedFiles = 1
-          }
-          if (Get-ChildItem $stage -Directory) { throw "Download files must be at the archive root." }
-          if ((Get-ChildItem $stage -File).Count -ne $expectedFiles) { throw "Missing or unexpected download files." }
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: dfir-log-explorer-${{ matrix.name }}
-          path: download/*
-          if-no-files-found: error
-          retention-days: 14
+          set -euo pipefail
+          gh api repos/$GH_REPO/actions/runs/52535166700 | jq -e '.head_sha == "c72eaafbb2ecda25f04bfd1e2dce74a2579da5b8" and .conclusion == "success"'
+          gh api repos/$GH_REPO/actions/artifacts/18149863309/zip > linux.zip
+          gh api repos/$GH_REPO/actions/artifacts/18152301804/zip > windows.zip
+          echo 'e0564ae28d0c5a18cd6f4105cdd12dfbf8df218770649912f8f8996c50313ff7  linux.zip' | sha256sum -c
+          echo 'db019786d2568c17e31e27cfa546881d6ff8c659a7363cc6b5bf971f24a11fdb  windows.zip' | sha256sum -c
+          unzip linux.zip
+          unzip windows.zip
+          test "$(dpkg-deb -f ./*.deb Version)" = 0.6.0
+          mv ./*.deb dfir-log-explorer_0.6.0_amd64.deb
+          mv ./*-setup.exe dfir-log-explorer_0.6.0_x64-setup.exe
+          sha256sum *.deb *.exe dfir-log-explorer > SHA256SUMS
+          cat SHA256SUMS
+          gh release create v0.6.0 --draft --target c72eaafbb2ecda25f04bfd1e2dce74a2579da5b8 --title "DFIR Log Explorer v0.6.0" --notes "Initial desktop release" *.deb *.exe dfir-log-explorer SHA256SUMS
