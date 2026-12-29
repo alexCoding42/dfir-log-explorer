@@ -2,13 +2,13 @@
 
 **Spend less time preparing logs. Spend more time investigating.**
 
-DFIR Log Explorer is a local-first desktop workspace for digital forensics and incident response. Parse collected logs, filter events across sources and explore a timeline. Open any result to compare extracted fields with the original record.
+DFIR Log Explorer is a local-first desktop workspace for digital forensics and incident response. Parse collected logs, filter events across sources and explore a timeline. Open any result to check the source and inspect the original text or decoded Windows event XML.
 
-**Early test build · v0.6.0** — [Delivery 5](#project-status-and-roadmap) adds resumable imports, gzip support and filtered exports. There is no stable release.
+**Test build · v0.6.0** — The current [source](#project-status-and-roadmap) includes Windows EVTX, Linux Audit and search highlighting. Several builds share this version. Check the commit when downloading a package. There is no stable release.
 
-![Dark desktop workspace with Apache and Nginx events, parsing results and the original POST /login request beside its extracted fields](docs/images/investigation-workspace.png)
+![Two matching Apache requests with POST /login highlighted in the table and the original line in the lower inspector](docs/images/login-inspector.png)
 
-_Synthetic investigation on Linux, v0.5.0. Three `POST /login` requests returned HTTP 401 across two files. The inspector shows the first Apache login request._
+_Searching for `POST /LOGIN` finds two HTTP 401 responses from the same client, two seconds apart. The inspector preserves the original casing._
 
 [Get started](#getting-started) · [Supported formats](#supported-log-formats) · [Evidence handling](#forensic-integrity-by-design) · [Architecture](#software-architecture) · [Validation](#testing-and-validation) · [Documentation](#documentation)
 
@@ -24,7 +24,7 @@ The workspace complements specialist parsers and centralized log platforms witho
 
 - **Bring sources together.** Select a built-in reader or a saved profile, monitor progress and cancel if needed. Each successful import adds a distinct source, even for a repeated file.
 - **Narrow the results.** Search raw text and fields by case-insensitive literal substring. Combine source, reader, exact field, scalar attribute, parsing, warning and UTC filters. Sort across all matches.
-- **Follow a lead.** Drill into top client IPs, paths, sources or readers. Zoom into a timeline interval, step back or open its events. Inspect fields, raw text and diagnostics side by side with the table.
+- **Follow a lead.** Drill into top client IPs, paths, sources or readers. Zoom into a timeline interval, step back or open its events. Resize the inspector below the table to review fields, evidence and diagnostics. Press Escape to return to the selected row.
 - **Resume an investigation.** Save a local `.dfir` case with its sources, named searches and parsing profiles. Reopen it without the original files. Saved searches restore filters and sorting, so new imports can change the results.
 
 ### Investigation examples
@@ -49,7 +49,7 @@ Test builds target **Ubuntu 24.04 x64** and **Windows 11 x64**. Look for a succe
 
 Packaged builds require neither Node.js nor Rust. Check **Settings → About** for the installed version.
 
-### Try the synthetic preview
+### Preview the empty interface
 
 With Git and Node.js 24 LTS installed, run the following commands.
 
@@ -60,7 +60,7 @@ npm ci
 npm run dev
 ```
 
-Open `http://127.0.0.1:1420` to view the empty workspace. File imports, saved cases, custom parsing and exports require the desktop app.
+Open `http://127.0.0.1:1420` to view the empty workspace. Neither the browser preview nor the desktop app ships sample logs. File imports, saved cases, custom parsing and exports require the desktop app.
 
 ### Build from source
 
@@ -83,30 +83,28 @@ Launch the desktop app with `npm run desktop:dev`. To build an installer on its 
 
 ### First investigation
 
-1. In the desktop app, choose **Import log file** and open a local source. Use **Auto detect** or choose the matching reader.
-2. Search for a value in your logs. Open a row to inspect the event and its source in the lower panel. Use **Columns** to show fields you need.
-3. Open **Statistics** to review the matching time range and source counts. Return to the logs to inspect a particular event.
-4. Save the case from **Case actions**. Later successful imports persist automatically. Use **Open case…** to resume the investigation.
+1. Save the synthetic [apache-mixed.log](tests/fixtures/apache-mixed.log) as a local text file. In the desktop app, leave **Auto detect** selected and choose **Import log file**.
+2. Search for `POST /LOGIN`. Open the first of the two matches and check line 3 under **Raw Log**. The highlights follow the active search scope. Copying the log preserves the text.
+3. Clear the search and select **Warnings**. Open line 12 to see why its date is missing. Clear the filter and open **Statistics** to review all 13 events.
+4. Save the case from the **Case** menu. Later successful imports persist automatically. Use **Open case…** to resume the investigation.
 
 ### Resume an import or export findings
 
 Open **Ingestion and export** in the desktop app.
 
-- **Import with checkpoints…** requires a saved case. Every 10,000 complete events, the app saves a checkpoint. **Cancel import** pauses the work. Incomplete sources stay hidden from searches, statistics and exports.
+- **Import with checkpoints…** requires a saved case. Use regular import for EVTX and Linux Audit. Every 10,000 complete events, the app saves a checkpoint. **Cancel import** pauses the work. Incomplete sources stay hidden from searches, statistics and exports.
 - **Resume import…** requires the unchanged original file at its original path. The app verifies the file hashes and reuses the saved reader or profile revision. **Discard incomplete import** removes staged work and keeps completed sources.
 - **Export filtered results…** writes every match across all pages in the selected order. Choose JSON Lines or CSV with structured JSON cells. Both include source provenance. Select **Include raw evidence** to add raw content. Choose a new destination because exports never overwrite existing files.
 
 See the [ingestion and export guide](docs/delivery-5-acceptance.md) for recovery scenarios and export schemas.
 
-### Desktop gallery
+### Inspect the sample
 
-Native Linux v0.5.0 with synthetic data. The inspector and timeline use the bundled Apache sample. The search and statistics use both files from the walkthrough. Select a title to open the full image.
+| [Check the invalid date on line 12](docs/images/apache-warning.png)                                       | [Review parsing quality and HTTP activity](docs/images/apache-statistics.png)                          |
+| --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| ![Partial Apache event with an invalid timestamp warning below the table](docs/images/apache-warning.png) | ![Statistics showing 11 parsed, one partial and one unparsed event](docs/images/apache-statistics.png) |
 
-|                              [Investigate a missing timestamp](docs/images/partial-event.png)                               |                             [Reuse a search across two sources](docs/images/saved-login-search.png)                             |
-| :-------------------------------------------------------------------------------------------------------------------------: | :-----------------------------------------------------------------------------------------------------------------------------: |
-| ![Apache line 12 with its invalid date, surviving fields, raw text, SHA-256 and byte offset](docs/images/partial-event.png) |              ![Named login search returning one Nginx and two Apache requests](docs/images/saved-login-search.png)              |
-|                        **[Compare source totals and top values](docs/images/source-statistics.png)**                        |                                   **[Inspect a UTC interval](docs/images/http-timeline.png)**                                   |
-|            ![Parsing totals, HTTP responses, clients and paths for 17 events](docs/images/source-statistics.png)            | ![HTTP responses in the Apache sample filtered by +0000 with the 09:14:03 UTC interval selected](docs/images/http-timeline.png) |
+The three workspace screenshots use the current React interface in Chromium with the [desktop test adapter](tests/ui/support/mock-desktop.ts) and [synthetic Apache data](tests/fixtures/apache-mixed-ui.json).
 
 ## Supported log formats
 
@@ -138,14 +136,14 @@ Saved cases retain the decoded XML and source identity. The CSV and JSON Lines e
 
 ### Inspect a Linux Audit event
 
-Choose **Auto detect** or **Linux Audit (auditd)** and import a local `audit.log`. Search for a value from any of its records and open the result. The lower inspector shows original lines with their line numbers and byte offsets. The source path and SHA-256 are available under **Provenance**. See the [Delivery 8 acceptance guide](docs/delivery-8-acceptance.md).
+Choose **Auto detect** or **Linux Audit (auditd)** and import a local `audit.log`. Search for a value from any of its records and open the result. Records from the same file with the same node, full audit timestamp and serial form one event, even when interleaved. If a hit falls beyond the usual preview, the table shows context around it. **Raw Log** scrolls to the first highlighted match and shows the original line numbers and byte offsets. The source path and SHA-256 are available under **Provenance**. See the [Delivery 8 acceptance guide](docs/delivery-8-acceptance.md).
 
 <details>
 <summary>Preview a custom reader for an application log</summary>
 
-In **Parsers**, try the starter pattern with [application.log](tests/fixtures/application.log). **Preview profile** runs the desktop reader on up to 100 lines and 64 KiB. Expect two Parsed, one Partial and one Unparsed. Save a revision, then choose **Use revision 1 for next import**. Later edits create new revisions and leave previous imports unchanged.
+In **Parsers**, paste the contents of [application.log](tests/fixtures/application.log) into the sample field and keep the starter pattern. **Preview profile** runs the desktop reader on up to 100 lines and 64 KiB. Expect two Parsed, one Partial and one Unparsed. Save a revision, then choose **Use revision 1 for next import**. Later edits create new revisions and leave previous imports unchanged.
 
-![Native profile editor showing a saved revision, named captures and an invalid timestamp in the preview](docs/images/delivery-4-native.png)
+See the [profile guide](docs/delivery-4-acceptance.md) for capture rules and revision history.
 
 </details>
 
@@ -161,7 +159,7 @@ flowchart TB
     subgraph Parse["Process each record with the selected reader or auto detection"]
         direction LR
         Match["Read record<br/>Update SHA-256"] --> Check["Parse and validate<br/>fields and timestamps"]
-        Check --> Keep["Store bytes, fields<br/>and diagnostics"]
+        Check --> Keep["Store evidence, fields<br/>and diagnostics"]
     end
     subgraph Case["Local case"]
         direction LR
@@ -180,18 +178,18 @@ Partial and Unparsed records stay in the case. Ordinary imports roll back on can
 
 ## Forensic integrity by design
 
-| Principle                   | Implementation                                                                                                                                                        | Operational value                                                                                                    |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| Identify the source         | Read-only access, distinct source IDs, paths and separate SHA-256 hashes for compressed and decoded bytes.                                                            | Distinguish duplicate imports and compare a file with its recorded fingerprint.                                      |
-| Preserve the record         | Retain decoded bytes including terminators, physical lines, decoded byte offsets and multiline ranges. Display replaces invalid UTF-8 and omits the final terminator. | Locate the source record even when displayed text differs from the bytes.                                            |
-| Make uncertainty visible    | Validate fields independently and retain diagnostics. Keep source offsets and compare UTC instants using an inclusive start and exclusive end.                        | Compare events across time zones. Review undated events separately because UTC ranges and the timeline exclude them. |
-| Preserve the interpretation | Each custom import stores its immutable profile revision, full definition and digest.                                                                                 | Recover the exact rule used even after someone edits the profile.                                                    |
+| Principle                   | Implementation                                                                                                                                              | Operational value                                                                                                    |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Identify the source         | Read-only access, distinct source IDs, paths and separate SHA-256 hashes for compressed and decoded bytes.                                                  | Distinguish duplicate imports and compare a file with its recorded fingerprint.                                      |
+| Preserve the record         | Text readers retain bytes including terminators and decoded stream offsets. EVTX retains decoded XML and the binary record ID. Keep the original EVTX file. | Locate the source record even when displayed text differs from the bytes.                                            |
+| Make uncertainty visible    | Validate fields independently and retain diagnostics. Keep source offsets and compare UTC instants using an inclusive start and exclusive end.              | Compare events across time zones. Review undated events separately because UTC ranges and the timeline exclude them. |
+| Preserve the interpretation | Each custom import stores its immutable profile revision, full definition and digest.                                                                       | Recover the exact rule used even after someone edits the profile.                                                    |
 
 Use stable collected files. Size and modification-time checks can miss changes. Read-only import does not perform forensic acquisition. Fingerprints alone cannot establish chain of custody or make a case tamper-proof.
 
 ## Software architecture
 
-These layers describe responsibilities within the local desktop app. The browser preview uses a separate adapter with synthetic data.
+These layers describe responsibilities within the local desktop app. The browser preview starts empty. Playwright supplies synthetic data through a test adapter.
 
 ```mermaid
 flowchart TB
@@ -214,7 +212,7 @@ flowchart TB
     end
     subgraph Storage["Embedded DuckDB · temporary or saved case"]
         direction TB
-        Data[("Sources and raw bytes")]
+        Data[("Sources, text bytes and EVTX XML")]
         Events[("Events and attributes")]
         Rules[("Searches and profile revisions")]
     end
@@ -230,7 +228,7 @@ flowchart TB
 - **Desktop boundary.** Tauri hosts the React interface in the system webview. Rust retains the paths selected through native dialogs. The core can run tests without a GUI, while each platform still needs interactive checks.
 - **Parsing.** Rust `regex`, Chrono and Serde JSON support explicit validation. Local profiles share the import parser with preview. Their bounded syntax excludes scripts and arbitrary multiline rules.
 - **Storage.** DuckDB handles transactions, sorting and aggregates in-process. Keeping both raw bytes and decoded text costs disk space. Schema 1 uses optional, versioned search and profile storage. Unknown versions have no automatic migration. Use v0.6.0 or later for gzip provenance and cases with pending imports.
-- **Result size.** TanStack Table and TanStack Virtual render only a subset of each page, which holds up to 500 events. Raw previews stop at 240 characters. Select a row for full details. Breakdowns cover all matches, while parsing totals describe the selected source scope.
+- **Result size.** TanStack Table and TanStack Virtual render only a subset of each page, which holds up to 500 events. Raw previews are bounded and can shift to show a match. Select a row for full details. Breakdowns cover all matches, while parsing totals describe the selected source scope.
 - **Query cost.** Unfiltered source-order pages use event ID boundaries. A four-page cache speeds up repeated queries. Uncached literal search scans data without a full-text index. Deep filtered pages and uncached groupings can be slow. The **512 MB** DuckDB buffer budget covers only part of process memory. See the [measurement protocol](docs/performance.md).
 
 ## AI-assisted engineering and human ownership
@@ -241,7 +239,7 @@ For local profiles, the owner chose the `date | level | message` layout, named c
 
 ## Testing and validation
 
-[Rust tests](crates/log-core/tests) cover malformed records, timestamps, byte retention, provenance, rollback, case compatibility and profile revisions. Vitest and [Playwright](tests/ui) exercise the synthetic preview. Native Linux scenarios also exercise Tauri commands, file dialogs and case reopening.
+[Rust tests](crates/log-core/tests) cover malformed records, timestamps, byte retention, provenance, rollback, case compatibility and profile revisions. Vitest covers UI logic. [Playwright](tests/ui) exercises the empty preview and simulated desktop workflows, including [interleaved Audit records](tests/ui/auditd.spec.ts). Native Linux scenarios also exercise Tauri commands, file dialogs and case reopening.
 
 The [Delivery 5 validation record](docs/delivery-5-validation.md) covers crash recovery, gzip integrity, export correctness and synthetic engine measurements at 100,000 and 1,000,000 events. Repeated page queries benefited from caching. Some uncached timings regressed. See [PR #28](https://github.com/alexCoding42/dfir-log-explorer/pull/28) for platform checks. See the [stabilization guide](docs/delivery-6.md) for subsequent native checks and their limits.
 
@@ -281,10 +279,17 @@ cargo run -p dfir-log-core --example export_test_fixture --locked > tests/fixtur
 
 ## Project status and roadmap
 
-- **Integrated** — `main` includes [exploration and saved searches](https://github.com/alexCoding42/dfir-log-explorer/pull/25) and [local parsing profiles](https://github.com/alexCoding42/dfir-log-explorer/pull/27) through Delivery 4.
-- **Delivery 5** — The owner accepted the [v0.6.0 scope](docs/delivery-5-acceptance.md) on December 17, 2026 and authorized integration after successful checks. See [PR #28](https://github.com/alexCoding42/dfir-log-explorer/pull/28) for the merge record and the [milestone](https://github.com/alexCoding42/dfir-log-explorer/milestone/4) for individual work items.
-- **Delivery 6** — [Stabilization checks](docs/delivery-6.md) cover large-case performance, native Linux socket activity, the Windows desktop and CI packages. Follow the [milestone](https://github.com/alexCoding42/dfir-log-explorer/milestone/6) for review status.
-- **Exploratory backlog** — [binary readers, event correlation and annotations](https://github.com/alexCoding42/dfir-log-explorer/milestone/5) have no committed delivery.
+The following changes are integrated into `main`. Integration and human acceptance are tracked separately.
+
+| Scope            | Implementation                                                                                                                                                                                                                               | Verification                                                                                          |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Deliveries 5–6   | [Resumable ingestion, gzip and exports](https://github.com/alexCoding42/dfir-log-explorer/pull/28) · [Stabilization](https://github.com/alexCoding42/dfir-log-explorer/pull/34)                                                              | [Interactive Windows checks](https://github.com/alexCoding42/dfir-log-explorer/issues/32) remain open |
+| Delivery 7       | [Windows EVTX](https://github.com/alexCoding42/dfir-log-explorer/pull/36) · [Sidebar fix](https://github.com/alexCoding42/dfir-log-explorer/pull/38) · [Lower inspector and icon](https://github.com/alexCoding42/dfir-log-explorer/pull/41) | [EVTX guide](docs/delivery-7-acceptance.md)                                                           |
+| Delivery 8       | [Linux Audit and empty workspace](https://github.com/alexCoding42/dfir-log-explorer/pull/44)                                                                                                                                                 | [Audit guide](docs/delivery-8-acceptance.md)                                                          |
+| Delivery 9       | [Search highlighting](https://github.com/alexCoding42/dfir-log-explorer/pull/46)                                                                                                                                                             | [Search story](https://github.com/alexCoding42/dfir-log-explorer/issues/45)                           |
+| Subsequent fixes | [Case journals and JSON Lines](https://github.com/alexCoding42/dfir-log-explorer/pull/47) · [Queries, exports and evidence handling](https://github.com/alexCoding42/dfir-log-explorer/pull/48)                                              | [Validation](#testing-and-validation)                                                                 |
+
+[Binary reader discovery](https://github.com/alexCoding42/dfir-log-explorer/issues/21) led to EVTX. [Event correlation](https://github.com/alexCoding42/dfir-log-explorer/issues/22) and [annotations](https://github.com/alexCoding42/dfir-log-explorer/issues/23) remain exploratory.
 
 The [roadmap](docs/roadmap.md) defines scope and acceptance gates. Its review notes are historical snapshots. Follow [issues](https://github.com/alexCoding42/dfir-log-explorer/issues), [milestones](https://github.com/alexCoding42/dfir-log-explorer/milestones), [pull requests](https://github.com/alexCoding42/dfir-log-explorer/pulls) and [Project 4](https://github.com/users/alexCoding42/projects/4) (access required) for decisions and status. Each delivery requires human acceptance and explicit merge approval.
 
