@@ -4,7 +4,7 @@
 
 DFIR Log Explorer is a local-first desktop workspace for digital forensics and incident response. Parse collected logs, filter events across sources and explore a timeline. Open any result to check the source and inspect the original text or decoded Windows event XML.
 
-**Test build · v0.6.0** — The current [source](#project-status-and-roadmap) includes Windows EVTX, Linux Audit and search highlighting. Several builds share this version. Check the commit when downloading a package. There is no stable release.
+**[First release · v0.6.0](https://github.com/alexCoding42/dfir-log-explorer/releases/tag/v0.6.0)** includes Windows EVTX, Linux Audit and search highlighting. [Download and verify the desktop app](#download-a-desktop-build).
 
 ![Two matching Apache requests with POST /login highlighted in the table and the original line in the lower inspector](docs/images/login-inspector.png)
 
@@ -40,12 +40,10 @@ The workspace complements specialist parsers and centralized log platforms witho
 
 ### Download a desktop build
 
-Test builds target **Ubuntu 24.04 x64** and **Windows 11 x64**. Look for a successful `main` run in [desktop builds](https://github.com/alexCoding42/dfir-log-explorer/actions/workflows/mvp-2.yml). Verify the commit, download the matching artifact and extract the ZIP. Artifacts expire after **14 days**. If no newer artifacts are available, [build from source](#build-from-source).
+Choose an installer from the [v0.6.0 release](https://github.com/alexCoding42/dfir-log-explorer/releases/tag/v0.6.0). Earlier test builds used the same version number. Verify the SHA-256 digest against the release's [SHA256SUMS](https://github.com/alexCoding42/dfir-log-explorer/releases/download/v0.6.0/SHA256SUMS) before installing.
 
-| Artifact                    | Installation                                                                                                                                                                            |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `dfir-log-explorer-linux`   | Install the `.deb` with your package manager. The archive also includes the executable. Linux uses WebKitGTK.                                                                           |
-| `dfir-log-explorer-windows` | Run the **unsigned** NSIS setup executable as the current user. A fresh install defaults to `%LOCALAPPDATA%\Programs\DFIR Log Explorer`. Setup includes the offline WebView2 installer. |
+- **Ubuntu 24.04 x64** — Download the [Debian package](https://github.com/alexCoding42/dfir-log-explorer/releases/download/v0.6.0/dfir-log-explorer_0.6.0_amd64.deb). Run `sha256sum dfir-log-explorer_0.6.0_amd64.deb`, then `sudo apt install ./dfir-log-explorer_0.6.0_amd64.deb` from the download directory. The separate Linux executable requires WebKitGTK 4.1.
+- **Windows 11 x64** — Download the [unsigned installer](https://github.com/alexCoding42/dfir-log-explorer/releases/download/v0.6.0/dfir-log-explorer_0.6.0_x64-setup.exe). Run `Get-FileHash .\dfir-log-explorer_0.6.0_x64-setup.exe -Algorithm SHA256` in PowerShell. Run setup as the current user. Setup includes the offline WebView2 installer and defaults to `%LOCALAPPDATA%\Programs\DFIR Log Explorer` on a fresh install.
 
 Packaged builds require neither Node.js nor Rust. Check **Settings → About** for the installed version.
 
